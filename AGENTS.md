@@ -68,6 +68,16 @@ broadcast — that is how a dock reconnect would be missed.
   dimensions. Reading them blindly yields 60 × 60 mm and a ×4 ratio.
 - **Displays whose EDID dimensions are unreadable get ratio 1.0.** Doing nothing
   is the only honest response to an unknown density.
+- **After `SetWindowPos`, the remembered rectangle is the *intended* one, not a
+  read-back.** `SWP_ASYNCWINDOWPOS` queues the change to the owning thread, so
+  reading the rectangle immediately returns the old geometry. Storing that
+  poisons the next transition's `observed` ratio: a window sent to a 0.75
+  display and back came home at 1.778× its original size. The same-monitor
+  branch of `OnLocationChange` refreshes the rectangle to the real value once
+  the application has applied it.
+
+  Always test transitions as a **round trip**. A one-way move cannot expose this
+  class of bug.
 
 ## Facts established by measurement
 

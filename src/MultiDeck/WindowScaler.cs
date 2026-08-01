@@ -132,7 +132,18 @@ internal sealed class WindowScaler : IDisposable
             if (!_known.TryGetValue(hwnd, out var rec)) { Remember(hwnd); return; }
 
             var monitor = Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONULL);
-            if (monitor == IntPtr.Zero || monitor == rec.MonitorHandle) return;
+            if (monitor == IntPtr.Zero) return;
+
+            if (monitor == rec.MonitorHandle)
+            {
+                // Still on the same display: keep the remembered rectangle
+                // current. The next transition divides the desired ratio by the
+                // observed one, and that arithmetic is only meaningful if the
+                // "before" rectangle is genuinely the one from just before the
+                // move. This also self-heals after an asynchronous SetWindowPos.
+                if (Native.GetWindowRect(hwnd, out var live)) rec.Rect = live;
+                return;
+            }
 
             // Programmatic move (Win+Shift+Arrow, snapping, an app repositioning
             // itself). Let it settle before measuring, or we race the animation.
@@ -253,14 +264,12 @@ internal sealed class WindowScaler : IDisposable
         bool ok = Native.SetWindowPos(hwnd, IntPtr.Zero, x, y, newW, newH,
             Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_ASYNCWINDOWPOS);
 
-        if (Native.GetWindowRect(hwnd, out var applied))
-        {
-            before.Rect = applied;
-        }
-        else
-        {
-            before.Rect = new Native.RECT { Left = x, Top = y, Right = x + newW, Bottom = y + newH };
-        }
+        // SWP_ASYNCWINDOWPOS queues the change to the owning thread, so reading
+        // the rectangle back right now would return the *old* geometry and
+        // poison the next transition's "observed" ratio. Record what we asked
+        // for; the same-monitor branch of OnLocationChange corrects it to the
+        // real value as soon as the application has applied it.
+        before.Rect = new Native.RECT { Left = x, Top = y, Right = x + newW, Bottom = y + newH };
         before.MonitorHandle = toHandle;
         before.LastActionTicks = now;
 
