@@ -7,7 +7,7 @@ If you put a 27" 1440p monitor next to a 27" 1080p monitor, everything on the
 scale factor below 100%**. Multi-Deck corrects what can actually be corrected —
 natively, without resampling anything.
 
-*(Version française plus bas.)*
+[Download](https://github.com/LightZirconite/Multi-Deck/releases/download/v1.0.0/MultiDeck.exe)
 
 ---
 
@@ -219,40 +219,3 @@ a burst of hot-plug events is coalesced.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
-
----
-
-# Multi-Deck (français)
-
-**Parité visuelle entre écrans Windows de densités différentes.**
-
-Un 27" 1440p à côté d'un 27" 1080p : tout est 33% plus gros sur le second.
-Windows ne peut pas le corriger, car **il n'expose aucun facteur d'échelle
-inférieur à 100%**. Ce n'est pas une limite de l'interface : l'API
-`DisplayConfigSetDeviceInfo` accepte bien une valeur inférieure et la mémorise,
-mais `GetDpiForMonitor` continue de renvoyer 96 DPI. Le moteur de composition la
-ramène systématiquement à 100%. Même plancher pour le curseur : `CursorBaseSize`
-accepte une valeur sous 32 et l'ignore.
-
-Multi-Deck corrige donc ce qui est réellement corrigeable :
-
-- **les fenêtres** sont redimensionnées au passage d'un écran à l'autre pour
-  occuper la même surface physique ;
-- **les applications** reçoivent leur propre raccourci de zoom, donc leur contenu
-  est rendu nativement à la bonne taille — net, sans rééchantillonnage ;
-- **le curseur** est remplacé par une copie réduite via `SetSystemCursor` ;
-- **la barre des tâches** peut être masquée sur les écrans secondaires (c'est la
-  seule action possible la concernant).
-
-Le rapport de correction est **calculé à partir des panneaux eux-mêmes** : lecture
-de l'EDID, extraction des dimensions physiques réelles, calcul du rapport de
-densité. Aucun modèle d'écran n'est codé en dur.
-
-Ne seront jamais corrigés : la barre des tâches elle-même, l'Explorateur, les
-boîtes de dialogue, les menus contextuels, la zone de notification, les barres de
-titre système, les applications sans zoom propre, et les jeux en plein écran.
-
-**Arrêt d'urgence :** `Ctrl+Alt+Shift+D`.
-
-Aucun pilote, aucune injection de DLL, aucun service, aucun droit administrateur,
-aucun accès réseau, aucune télémétrie. `--uninstall` remet tout en état.
