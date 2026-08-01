@@ -132,9 +132,9 @@ configuration from disk* in the tray menu.
 
 ```jsonc
 {
-  "referenceMonitor": "IVM669B#12277430A1187",  // the display everything matches
+  "referenceMonitor": "IVM669B#SERIAL1234",     // the display everything matches
   "monitors": {
-    "ACR0DF0#K621099643W01": {
+    "ACR0DF0#SERIAL5678": {
       "name": "EK271 G",
       "manage": true,
       "scaleOverride": null                     // null = derive from EDID density
