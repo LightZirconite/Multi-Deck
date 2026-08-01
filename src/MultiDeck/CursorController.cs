@@ -42,6 +42,7 @@ internal sealed class CursorController : IDisposable
     private IntPtr _lastMonitor;
     private long _pendingSinceTicks;
     private IntPtr _pendingMonitor;
+    private long _lastPollTicks;
 
     public CursorController(Engine engine) => _engine = engine;
 
@@ -55,6 +56,13 @@ internal sealed class CursorController : IDisposable
             if (_appliedSize != 0) RestoreSystemCursors();
             return;
         }
+
+        if (opts.PollMs > 0)
+        {
+            var elapsed = (Stopwatch.GetTimestamp() - _lastPollTicks) / (double)Stopwatch.Frequency * 1000.0;
+            if (elapsed < opts.PollMs) return;
+        }
+        _lastPollTicks = Stopwatch.GetTimestamp();
 
         if (!Native.GetCursorPos(out var pt)) return;
         var handle = Native.MonitorFromPoint(pt, Native.MONITOR_DEFAULTTONULL);

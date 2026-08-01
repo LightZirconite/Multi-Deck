@@ -117,8 +117,14 @@ internal sealed class CursorOptions
     /// </summary>
     public bool Enabled { get; set; } = true;
 
-    public int PollMs { get; set; } = 120;
-    public int DebounceMs { get; set; } = 250;
+    /// <summary>
+    /// Kept short on purpose: anything slower and the pointer is visibly the
+    /// wrong size for a moment after crossing. SetSystemCursor is cheap — no
+    /// registry write, no WM_SETTINGCHANGE broadcast — so a tight loop costs
+    /// nothing measurable.
+    /// </summary>
+    public int PollMs { get; set; } = 50;
+    public int DebounceMs { get; set; } = 80;
 
     /// <summary>Base cursor size in pixels on the reference display.</summary>
     public int BaseSize { get; set; } = 32;

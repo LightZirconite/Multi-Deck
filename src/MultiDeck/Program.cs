@@ -102,9 +102,21 @@ internal static class Program
     private static int CmdInstall()
     {
         bool ok = Autostart.Enable();
-        return Print(ok
-            ? $"Autostart enabled:\n  {Autostart.ExecutablePath}"
-            : "Autostart could not be enabled; see the log.");
+        if (!ok) return Print("Autostart could not be enabled; see the log.");
+
+        // Report what actually got registered, not what we hoped for: Deploy()
+        // falls back to the current location when the copy cannot be made.
+        var registered = Autostart.RegisteredCommand() ?? "(none — check the log)";
+        bool deployed = registered.Contains(Autostart.InstalledPath, StringComparison.OrdinalIgnoreCase);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"Autostart : {registered}");
+        sb.AppendLine("            registered for the current user (HKCU, no elevation)");
+        sb.AppendLine();
+        sb.AppendLine(deployed
+            ? "The agent runs from its own copy under LocalAppData, so this build\ndirectory can be moved or deleted without breaking startup."
+            : "WARNING: the agent could not be copied to LocalAppData, so autostart\npoints at the current location. Moving or deleting it will break startup.\nSee the log for the reason.");
+        return Print(sb.ToString());
     }
 
     private static int CmdUninstall(AppState state, bool purge)
@@ -141,12 +153,15 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                report.AppendLine($"Could not remove {Paths.Root}: {ex.Message}");
+                // Expected when uninstalling from the installed copy: a running
+                // executable cannot delete itself.
+                report.AppendLine($"Could not fully remove {Paths.Root}: {ex.Message}");
+                report.AppendLine("Delete that folder manually once this process has exited.");
             }
         }
         else
         {
-            report.AppendLine($"Configuration and logs kept in {Paths.Root}");
+            report.AppendLine($"Configuration, logs and the installed copy kept in {Paths.Root}");
             report.AppendLine("Run with --uninstall --purge to remove them too.");
         }
 

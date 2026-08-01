@@ -16,6 +16,69 @@ internal static class Autostart
     public static string ExecutablePath =>
         Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "MultiDeck.exe");
 
+    /// <summary>
+    /// Where the agent lives once installed. Autostart must never point into a
+    /// build output or a downloads folder: moving or deleting that directory
+    /// would silently break startup with no diagnostic.
+    /// </summary>
+    public static string InstalledPath => Path.Combine(Paths.Root, "bin", "MultiDeck.exe");
+
+    public static bool IsRunningFromInstalledLocation =>
+        string.Equals(ExecutablePath, InstalledPath, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Copies the running executable to its permanent home and returns the path
+    /// that should be registered. Falls back to the current path if the copy
+    /// cannot be made, so autostart is still registered rather than silently
+    /// skipped.
+    /// </summary>
+    public static string Deploy()
+    {
+        if (IsRunningFromInstalledLocation) return InstalledPath;
+
+        try
+        {
+            var dir = Path.GetDirectoryName(InstalledPath)!;
+            Directory.CreateDirectory(dir);
+            File.Copy(ExecutablePath, InstalledPath, overwrite: true);
+            Log.Info($"Deployed to {InstalledPath}");
+            return InstalledPath;
+        }
+        catch (IOException ex)
+        {
+            // Almost always "the file is in use": an already-installed instance
+            // is running. That copy is the same application, so registering it
+            // is correct.
+            if (File.Exists(InstalledPath))
+            {
+                Log.Info($"{InstalledPath} is in use; keeping the existing deployment. ({ex.Message})");
+                return InstalledPath;
+            }
+            Log.Error("Deployment failed; autostart will point at the current location.", ex);
+            return ExecutablePath;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Deployment failed; autostart will point at the current location.", ex);
+            return ExecutablePath;
+        }
+    }
+
+    /// <summary>The command line currently registered for startup, or null.</summary>
+    public static string? RegisteredCommand()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey);
+            return key?.GetValue(ValueName) as string;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not read the autostart entry.", ex);
+            return null;
+        }
+    }
+
     public static bool IsEnabled()
     {
         try
@@ -34,9 +97,10 @@ internal static class Autostart
     {
         try
         {
+            var target = Deploy();
             using var key = Registry.CurrentUser.CreateSubKey(RunKey, writable: true);
-            key?.SetValue(ValueName, $"\"{ExecutablePath}\"", RegistryValueKind.String);
-            Log.Info($"Autostart enabled: {ExecutablePath}");
+            key?.SetValue(ValueName, $"\"{target}\"", RegistryValueKind.String);
+            Log.Info($"Autostart enabled: {target}");
             return true;
         }
         catch (Exception ex)

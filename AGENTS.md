@@ -78,6 +78,23 @@ broadcast — that is how a dock reconnect would be missed.
 
   Always test transitions as a **round trip**. A one-way move cannot expose this
   class of bug.
+- **Correction happens at `MOVESIZEEND`, never during the drag.** This was tried
+  and measured: Windows runs a modal move loop that reapplies the size captured
+  when the drag began, so a mid-drag `SetWindowPos` is issued, logged, and
+  silently overwritten on the next mouse move. Worse, marking the transition
+  handled mid-drag suppressed the correct post-release correction. If you want
+  the user to see the destination size while dragging, draw a layered preview
+  overlay — do not try to resize the window.
+
+## Testing pitfalls
+
+- `& .\MultiDeck.exe --install` does **not** block: the binary is GUI subsystem,
+  so the shell returns immediately and any following assertion races the
+  install. Use `Start-Process -Wait`.
+- A window launched from a script does not reliably become foreground, so the
+  zoom path aborts by design. And a synthesized `SetCursorPos` + button-down on
+  an inactive window is consumed as a click-to-activate rather than starting a
+  drag. The most reliable evidence for the drag path is the log from real use.
 
 ## Facts established by measurement
 

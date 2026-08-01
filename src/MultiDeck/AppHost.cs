@@ -18,7 +18,10 @@ internal sealed class AppHost : IDisposable
     private const string WindowClass = "MultiDeckHostWindow";
     private const int PanicHotkeyId = 0xB0B0;
     private static readonly IntPtr TimerId = new(1);
-    private const uint TimerIntervalMs = 100;
+    // Drives cursor polling and deferred window evaluation. Short enough that a
+    // pointer crossing a display boundary is noticed almost immediately; the
+    // work per tick is two syscalls and a dictionary lookup.
+    private const uint TimerIntervalMs = 40;
 
     private static AppHost? _instance;
 

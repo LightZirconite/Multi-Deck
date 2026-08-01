@@ -124,8 +124,15 @@ internal sealed class WindowScaler : IDisposable
     {
         // OBJID_CURSOR floods this hook; filtering first keeps the cost negligible.
         if (idObject != Native.OBJID_WINDOW || idChild != 0 || hwnd == IntPtr.Zero) return;
-        if (hwnd == _dragging) return;
         if (Stopwatch.GetTimestamp() < _suppressUntilTicks) return;
+
+        // Never act while the user is dragging. Windows runs a modal move loop
+        // that reapplies the size it captured when the drag began, so any
+        // SetWindowPos issued mid-drag is silently overwritten on the next
+        // mouse move — measured: the correction is issued and logged, and the
+        // window stays its original size both during and after the drag.
+        // Correction therefore belongs at MOVESIZEEND, and only there.
+        if (hwnd == _dragging) return;
 
         try
         {

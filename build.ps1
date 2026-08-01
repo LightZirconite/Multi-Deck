@@ -52,7 +52,11 @@ Write-Host "Built $exe ($sizeMb MB)" -ForegroundColor Green
 
 if ($Install) {
     Write-Host 'Registering autostart...' -ForegroundColor Cyan
-    & $exe --install
+    # MultiDeck.exe is a GUI subsystem binary, so the shell does not block on it.
+    # -Wait is required or the next command races the install.
+    Start-Process -FilePath $exe -ArgumentList '--install' -Wait -NoNewWindow
+    $registered = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).'Multi-Deck'
+    Write-Host "Autostart: $registered" -ForegroundColor Green
 }
 
 if ($Run) {
