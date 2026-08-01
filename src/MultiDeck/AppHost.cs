@@ -36,6 +36,10 @@ internal sealed class AppHost : IDisposable
     private uint _taskbarCreatedMessage;
     private long _refreshDueTicks;
     private bool _hotkeyRegistered;
+    private FileSystemWatcher? _configWatcher;
+    private volatile bool _configDirty;
+    private long _configReloadDueTicks;
+    private long _suppressConfigWatchUntilTicks;
 
     public AppHost(Engine engine)
     {
@@ -61,6 +65,7 @@ internal sealed class AppHost : IDisposable
         Native.WTSRegisterSessionNotification(_hwnd, 0 /* NOTIFY_FOR_THIS_SESSION */);
 
         ReconcileTaskbarSetting();
+        WatchConfigFile();
 
         _scaler.Start();
         Native.SetTimer(_hwnd, TimerId, TimerIntervalMs, IntPtr.Zero);
@@ -266,6 +271,16 @@ internal sealed class AppHost : IDisposable
             _tray?.UpdateTooltip(Tooltip());
         }
 
+        if (_configDirty && Stopwatch.GetTimestamp() >= _configReloadDueTicks)
+        {
+            _configDirty = false;
+            if (Stopwatch.GetTimestamp() >= _suppressConfigWatchUntilTicks)
+            {
+                Log.Info("config.json changed on disk.");
+                ReloadConfiguration(notify: false);
+            }
+        }
+
         _scaler.Tick();
         _cursor.Tick();
     }
@@ -300,19 +315,24 @@ internal sealed class AppHost : IDisposable
 
             case TrayCommand.ToggleWindowScaling:
                 cfg.WindowScaling.Enabled = !cfg.WindowScaling.Enabled;
-                _engine.SaveConfig();
+                SaveConfigWithoutSelfTrigger();
+                break;
+
+            case TrayCommand.ToggleDragPreview:
+                cfg.WindowScaling.ShowDragPreview = !cfg.WindowScaling.ShowDragPreview;
+                SaveConfigWithoutSelfTrigger();
                 break;
 
             case TrayCommand.ToggleZoom:
                 cfg.Zoom.Enabled = !cfg.Zoom.Enabled;
-                _engine.SaveConfig();
+                SaveConfigWithoutSelfTrigger();
                 break;
 
             case TrayCommand.ToggleCursor:
                 cfg.Cursor.Enabled = !cfg.Cursor.Enabled;
                 if (!cfg.Cursor.Enabled) _cursor.RestoreSystemCursors();
                 _cursor.Reset();
-                _engine.SaveConfig();
+                SaveConfigWithoutSelfTrigger();
                 break;
 
             case TrayCommand.ToggleAutostart:
@@ -359,11 +379,58 @@ internal sealed class AppHost : IDisposable
     }
 
     /// <summary>
+    /// Watches config.json so hand edits take effect without a restart or a
+    /// menu click. The watcher fires on a thread-pool thread, so it only raises
+    /// a flag; the reload itself happens on the message-loop thread, where all
+    /// the state it touches lives.
+    /// </summary>
+    private void WatchConfigFile()
+    {
+        try
+        {
+            Directory.CreateDirectory(Paths.Root);
+            _configWatcher = new FileSystemWatcher(Paths.Root, "config.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
+                EnableRaisingEvents = true,
+            };
+            _configWatcher.Changed += OnConfigFileTouched;
+            _configWatcher.Created += OnConfigFileTouched;
+            _configWatcher.Renamed += OnConfigFileTouched;
+            Log.Info("Watching config.json for changes.");
+        }
+        catch (Exception ex)
+        {
+            // Not fatal: the tray menu still offers an explicit reload.
+            Log.Error("Could not watch config.json; use the tray menu to reload.", ex);
+        }
+    }
+
+    private void OnConfigFileTouched(object sender, FileSystemEventArgs e)
+    {
+        // Editors write a config file in several bursts; settle before reading.
+        _configDirty = true;
+        _configReloadDueTicks = Stopwatch.GetTimestamp() + (long)(0.7 * Stopwatch.Frequency);
+    }
+
+    /// <summary>
     /// Picks up hand edits to config.json without restarting. Cursors are put
     /// back first, because the new configuration may disable them entirely and
     /// we would otherwise leave a substituted set behind.
     /// </summary>
-    private void ReloadConfiguration()
+    /// <summary>
+    /// Persists the config and stops the file watcher from treating our own
+    /// write as a user edit — otherwise every tray toggle would bounce back
+    /// through a reload and a notification.
+    /// </summary>
+    private void SaveConfigWithoutSelfTrigger()
+    {
+        _engine.SaveConfig();
+        _configDirty = false;
+        _suppressConfigWatchUntilTicks = Stopwatch.GetTimestamp() + (long)(1.5 * Stopwatch.Frequency);
+    }
+
+    private void ReloadConfiguration(bool notify = true)
     {
         _cursor.RestoreSystemCursors();
 
@@ -378,7 +445,7 @@ internal sealed class AppHost : IDisposable
         RebindHotkey();
 
         Log.Info("Configuration reloaded from disk.");
-        _tray?.Notify(Strings.ReloadedTitle, Paths.ConfigFile);
+        if (notify) _tray?.Notify(Strings.ReloadedTitle, Paths.ConfigFile);
         _tray?.UpdateTooltip(Tooltip());
     }
 
@@ -438,6 +505,13 @@ internal sealed class AppHost : IDisposable
 
     public void Dispose()
     {
+        if (_configWatcher is not null)
+        {
+            _configWatcher.EnableRaisingEvents = false;
+            _configWatcher.Dispose();
+            _configWatcher = null;
+        }
+
         if (_hotkeyRegistered) Native.UnregisterHotKey(_hwnd, PanicHotkeyId);
         if (_hwnd != IntPtr.Zero)
         {

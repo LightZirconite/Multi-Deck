@@ -17,6 +17,7 @@ internal enum TrayCommand
     About = 10,
     Exit = 11,
     ReloadConfig = 12,
+    ToggleDragPreview = 13,
 }
 
 /// <summary>
@@ -98,6 +99,10 @@ internal sealed class TrayIcon : IDisposable
 
             Native.AppendMenu(menu, Native.MF_STRING | Check(cfg.WindowScaling.Enabled),
                 (UIntPtr)TrayCommand.ToggleWindowScaling, Strings.MenuWindowScaling);
+            Native.AppendMenu(menu,
+                Native.MF_STRING | Check(cfg.WindowScaling.ShowDragPreview)
+                    | (cfg.WindowScaling.Enabled ? 0 : Native.MF_GRAYED),
+                (UIntPtr)TrayCommand.ToggleDragPreview, Strings.MenuDragPreview);
             Native.AppendMenu(menu, Native.MF_STRING | Check(cfg.Zoom.Enabled),
                 (UIntPtr)TrayCommand.ToggleZoom, Strings.MenuZoom);
             Native.AppendMenu(menu, Native.MF_STRING | Check(cfg.Cursor.Enabled),

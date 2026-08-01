@@ -53,9 +53,19 @@ size.
 | Feature | Mechanism | Result |
 | --- | --- | --- |
 | **Window rescaling** | `SetWinEventHook` on move/size events, then `SetWindowPos` | A window dragged to a lower-density display keeps the same *physical* footprint |
+| **Drag preview** | Layered click-through overlay | Outlines where and at what size the window will land, while you are still positioning it |
 | **Application zoom** | Sends the app's own zoom shortcut via `SendInput` | Content re-rendered natively at the corrected size — sharp, not resampled |
 | **Cursor scaling** | `SetSystemCursor` with a scaled cursor set | Pointer keeps the same apparent size across displays |
 | **Taskbar** | `MMTaskbarEnabled`, with backup and restore | Optionally hides the taskbar on secondary displays |
+
+Zoom and geometry are independent: a **maximized** window keeps whatever size the
+display gives it, but its content is still zoomed. That is the common case of a
+maximized chat or browser window moved to the other screen.
+
+The window itself cannot be resized mid-drag — Windows runs a modal move loop
+that reapplies the size captured when the drag began, so any `SetWindowPos`
+issued during a drag is silently overwritten. The overlay exists precisely
+because of that.
 
 The correction ratio is **derived from the panels themselves**: Multi-Deck reads
 each display's EDID from the driver store, extracts its true physical
@@ -97,10 +107,20 @@ MultiDeck.exe --uninstall     Remove autostart, restore everything it changed
 MultiDeck.exe --uninstall --purge   ... and delete config and logs
 MultiDeck.exe --restore       Restore cursors and taskbar, keep config
 MultiDeck.exe --status        Print detected displays and current settings
+MultiDeck.exe --diagnose      Write a full diagnostics file for a bug report
 ```
+
+`--install` copies the executable to `%LOCALAPPDATA%\Multi-Deck\bin` and points
+autostart there, so the build directory can be moved or deleted afterwards.
+
+Note that `MultiDeck.exe` is a GUI-subsystem binary: a shell does **not** block
+on it. Scripts must use `Start-Process -Wait` around `--install`.
 
 Everything else is on the notification-area icon: toggles for each correction,
 autostart, reload configuration, open the log, restore cursors, and exit.
+
+`config.json` is watched, so hand edits apply within about a second — the
+explicit *Reload configuration* menu item is only a fallback.
 
 **Emergency stop:** `Ctrl+Alt+Shift+D` disables every correction and restores the
 system cursors immediately. Configurable via `panicHotkey`.
@@ -139,6 +159,8 @@ the display's ratio, so one profile works on any hardware combination.
 
 ```jsonc
 {
+  "name": "Chromium and Electron",
+  "enabled": true,
   "processes": ["chrome", "msedge", "spotify", "vesktop", "chatgpt"],
   "resetKey": "ctrl+0",
   "stepDownKey": "ctrl+minus",
@@ -147,14 +169,19 @@ the display's ratio, so one profile works on any hardware combination.
 ```
 
 Chromium and Electron have a native 75% stop, so on a 1440p/1080p pair the match
-is exact. Built-in profiles cover Chromium/Electron, VS Code (which zooms by
-powers of 1.2 and resets on `Ctrl+NumPad0`) and Windows Terminal (1pt font
-steps).
+is exact. Built-in profiles cover Chromium/Electron (about fifty applications),
+VS Code (which zooms by powers of 1.2 and resets on `Ctrl+NumPad0`), Windows
+Terminal (1pt font steps) and Notepad (10% steps).
 
-**Firefox is intentionally absent.** Its zoom stops do not include 75%, and the
-only setting that scales its whole interface — `layout.css.devPixelsPerPx` — is
-global to Firefox and cannot be applied per display. Set it to `0.75` in
-`about:config` if Firefox lives on the lower-density screen.
+**Firefox ships disabled** (`"enabled": false`), deliberately. Its zoom has no
+75% stop, it only scales page content — tabs and the address bar stay at 100% —
+and it is stored *per site* and persists, so driving it from here would quietly
+rewrite the zoom level of every site you visit on the secondary display. Enable
+it if you accept that.
+
+For a whole-UI match, set `layout.css.devPixelsPerPx` to `0.75` in
+`about:config` instead. That is global to Firefox, so it only makes sense if
+Firefox lives on the lower-density display.
 
 ## Safety
 

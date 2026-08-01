@@ -36,6 +36,7 @@ internal static class Program
                 "--install" => CmdInstall(),
                 "--uninstall" => CmdUninstall(state, args.Contains("--purge")),
                 "--restore" => CmdRestore(state),
+                "--diagnose" => CmdDiagnose(config, state),
                 "--setup" => CmdSetup(config, state),
                 null => CmdRun(config, state),
                 _ => Print(Strings.CliUsage),
@@ -182,6 +183,110 @@ internal static class Program
             report.AppendLine("Taskbar setting restored, Explorer restarted.");
         }
         return Print(report.ToString());
+    }
+
+    /// <summary>
+    /// Writes one self-contained file describing the machine, the displays and
+    /// the current settings. Meant to be attachable to a bug report without the
+    /// reporter having to gather anything by hand.
+    /// </summary>
+    private static int CmdDiagnose(AppConfig config, AppState state)
+    {
+        var engine = new Engine(config, state);
+        var sb = new StringBuilder();
+
+        sb.AppendLine("# Multi-Deck diagnostics");
+        sb.AppendLine();
+        sb.AppendLine($"- Generated : {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"- Version   : 1.0.0");
+        sb.AppendLine($"- OS        : {Environment.OSVersion.VersionString}");
+        sb.AppendLine($"- 64-bit OS : {Environment.Is64BitOperatingSystem}");
+        sb.AppendLine($"- Executable: {Autostart.ExecutablePath}");
+        sb.AppendLine($"- Installed : {Autostart.IsRunningFromInstalledLocation}");
+        sb.AppendLine($"- Autostart : {Autostart.RegisteredCommand() ?? "(not registered)"}");
+        sb.AppendLine($"- Agent live: {Native.FindWindow(HostWindowClass, null) != IntPtr.Zero}");
+        sb.AppendLine();
+
+        sb.AppendLine("## Displays");
+        sb.AppendLine();
+        sb.AppendLine("Serial numbers below identify your hardware; strip them if you would");
+        sb.AppendLine("rather not publish them.");
+        sb.AppendLine();
+        foreach (var m in engine.Monitors)
+        {
+            sb.AppendLine($"### {m.FriendlyName} ({m.HardwareId})"
+                        + (ReferenceEquals(m, engine.Reference) ? "  — REFERENCE" : ""));
+            sb.AppendLine("```");
+            sb.AppendLine($"key         {m.StableKey}");
+            sb.AppendLine($"device path {m.DevicePath}");
+            sb.AppendLine($"gdi name    {m.GdiName}");
+            sb.AppendLine($"bounds      {m.Bounds}");
+            sb.AppendLine($"work area   {m.Work}");
+            sb.AppendLine($"primary     {m.IsPrimary}");
+            sb.AppendLine($"pixels      {m.PixelWidth} x {m.PixelHeight}");
+            sb.AppendLine($"physical    {m.WidthMm:F1} x {m.HeightMm:F1} mm  ({m.DiagonalInches:F2} in)");
+            sb.AppendLine($"density     {m.Ppi:F3} PPI");
+            sb.AppendLine($"windows dpi {m.EffectiveDpi} ({m.ScaleFactor * 100:F0}%)");
+            sb.AppendLine($"ratio       x{engine.RelativeScale(m):F4}");
+            sb.AppendLine($"managed     {engine.IsManaged(m)}");
+            sb.AppendLine("```");
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("## config.json");
+        sb.AppendLine();
+        sb.AppendLine("```json");
+        sb.AppendLine(SafeRead(Paths.ConfigFile));
+        sb.AppendLine("```");
+        sb.AppendLine();
+
+        sb.AppendLine("## state.json");
+        sb.AppendLine();
+        sb.AppendLine("```json");
+        sb.AppendLine(SafeRead(Paths.StateFile));
+        sb.AppendLine("```");
+        sb.AppendLine();
+
+        sb.AppendLine("## Recent log");
+        sb.AppendLine();
+        sb.AppendLine("```");
+        sb.AppendLine(TailLog(200));
+        sb.AppendLine("```");
+
+        var path = Path.Combine(Paths.Root, $"diagnostics-{DateTime.Now:yyyyMMdd-HHmmss}.md");
+        try
+        {
+            Directory.CreateDirectory(Paths.Root);
+            File.WriteAllText(path, sb.ToString());
+            return Print($"Diagnostics written to:\n  {path}");
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Could not write the diagnostics file.", ex);
+            return Print($"Could not write diagnostics: {ex.Message}");
+        }
+    }
+
+    private static string SafeRead(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path).TrimEnd() : "(absent)"; }
+        catch (Exception ex) { return $"(unreadable: {ex.Message})"; }
+    }
+
+    private static string TailLog(int lines)
+    {
+        try
+        {
+            if (!Directory.Exists(Paths.LogDirectory)) return "(no log directory)";
+            var newest = new DirectoryInfo(Paths.LogDirectory)
+                .GetFiles("multideck-*.log")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .FirstOrDefault();
+            if (newest is null) return "(no log file)";
+            var all = File.ReadAllLines(newest.FullName);
+            return string.Join(Environment.NewLine, all.Skip(Math.Max(0, all.Length - lines)));
+        }
+        catch (Exception ex) { return $"(unreadable: {ex.Message})"; }
     }
 
     private static void StopRunningInstance(StringBuilder report)

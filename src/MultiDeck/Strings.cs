@@ -39,6 +39,7 @@ internal static class Strings
 
     public static string MenuEnabled => S("Corrections enabled", "Corrections activées");
     public static string MenuWindowScaling => S("Resize windows across displays", "Redimensionner les fenêtres entre écrans");
+    public static string MenuDragPreview => S("    Show destination outline while dragging", "    Afficher le contour de destination pendant le glissement");
     public static string MenuZoom => S("Auto-zoom applications", "Zoom automatique des applications");
     public static string MenuCursor => S("Shrink cursor on low-density displays", "Réduire le curseur sur les écrans peu denses");
     public static string MenuSetup => S("Run setup again…", "Relancer la configuration…");
@@ -176,6 +177,7 @@ Usage:
   MultiDeck.exe --uninstall     Remove autostart, restore everything it changed
   MultiDeck.exe --restore       Restore system cursors and taskbar, keep config
   MultiDeck.exe --status        Print detected displays and current settings
+  MultiDeck.exe --diagnose      Write a full diagnostics file for a bug report
   MultiDeck.exe --help          Show this help",
 @"Multi-Deck — parité visuelle entre écrans de densités différentes.
 
@@ -186,5 +188,6 @@ Utilisation :
   MultiDeck.exe --uninstall     Retire le démarrage auto et restaure tout
   MultiDeck.exe --restore       Restaure curseurs et barre des tâches
   MultiDeck.exe --status        Affiche les écrans détectés et les réglages
+  MultiDeck.exe --diagnose      Écrit un fichier de diagnostic complet
   MultiDeck.exe --help          Affiche cette aide");
 }

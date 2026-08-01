@@ -43,6 +43,7 @@ CursorController.cs SetSystemCursor swapping
 SystemIntegration.cs autostart + taskbar, with backup/restore
 Wizard.cs         first-run setup
 Dialogs.cs        TaskDialogIndirect wrapper
+DragPreview.cs    layered click-through outline of the destination rectangle
 TrayIcon.cs       notification area + runtime-generated icon
 Config.cs         model, paths, atomic load/save
 Strings.cs        EN/FR string table
@@ -68,6 +69,11 @@ broadcast — that is how a dock reconnect would be missed.
   dimensions. Reading them blindly yields 60 × 60 mm and a ×4 ratio.
 - **Displays whose EDID dimensions are unreadable get ratio 1.0.** Doing nothing
   is the only honest response to an unknown density.
+- **`IsRealAppWindow` and `IsGeometryEligible` are deliberately separate.** Zoom
+  and geometry are independent corrections and must not share a veto. They used
+  to, and the consequence was that every *maximized* window silently lost its
+  zoom as well as its resize — which is most chat and browser windows. If you
+  add a new eligibility rule, decide which of the two it belongs to.
 - **After `SetWindowPos`, the remembered rectangle is the *intended* one, not a
   read-back.** `SWP_ASYNCWINDOWPOS` queues the change to the owning thread, so
   reading the rectangle immediately returns the old geometry. Storing that

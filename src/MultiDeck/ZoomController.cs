@@ -92,9 +92,12 @@ internal sealed class ZoomController
     private static ZoomProfile? FindProfile(ZoomOptions opts, string processName)
     {
         foreach (var p in opts.Profiles)
+        {
+            if (!p.Enabled) continue;
             foreach (var name in p.Processes)
                 if (string.Equals(name, processName, StringComparison.OrdinalIgnoreCase))
                     return p;
+        }
         return null;
     }
 

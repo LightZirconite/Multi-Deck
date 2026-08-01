@@ -33,6 +33,7 @@ internal sealed class WindowScaler : IDisposable
     private readonly Dictionary<IntPtr, Record> _known = new();
     private readonly Dictionary<IntPtr, long> _pending = new();
     private readonly Dictionary<uint, string> _processNames = new();
+    private readonly DragPreview _preview = new();
 
     private IntPtr _hookMoveSize;
     private IntPtr _hookLocation;
@@ -84,6 +85,7 @@ internal sealed class WindowScaler : IDisposable
         if (_hookDestroy != IntPtr.Zero) Native.UnhookWinEvent(_hookDestroy);
         _hookMoveSize = _hookLocation = _hookDestroy = IntPtr.Zero;
         _moveSizeProc = _locationProc = _destroyProc = null;
+        _preview.Dispose();
     }
 
     /// <summary>Forgets every tracked window. Called when the topology changes.</summary>
@@ -93,6 +95,7 @@ internal sealed class WindowScaler : IDisposable
         _pending.Clear();
         _processNames.Clear();
         _dragging = IntPtr.Zero;
+        _preview.Hide();
     }
 
     // ------------------------------------------------------------- callbacks
@@ -110,6 +113,7 @@ internal sealed class WindowScaler : IDisposable
             else
             {
                 _dragging = IntPtr.Zero;
+                _preview.Hide();
                 _pending.Remove(hwnd);
                 Evaluate(hwnd, anchorOnCursor: true);
             }
@@ -173,6 +177,8 @@ internal sealed class WindowScaler : IDisposable
     /// <summary>Called periodically by the host to flush settled programmatic moves.</summary>
     public void Tick()
     {
+        UpdateDragPreview();
+
         if (_pending.Count == 0) return;
         var now = Stopwatch.GetTimestamp();
         List<IntPtr>? due = null;
@@ -185,6 +191,55 @@ internal sealed class WindowScaler : IDisposable
             _pending.Remove(hwnd);
             try { Evaluate(hwnd, anchorOnCursor: false); }
             catch (Exception ex) { Log.Error("Deferred evaluation failed.", ex); }
+        }
+    }
+
+    /// <summary>
+    /// While a window is being dragged onto a display of different density,
+    /// outlines where it will land. The window itself cannot be corrected until
+    /// the button is released — the modal move loop overwrites any mid-drag
+    /// resize — so the outline is what makes accurate positioning possible.
+    /// </summary>
+    private void UpdateDragPreview()
+    {
+        var opts = _engine.Config.WindowScaling;
+
+        if (_dragging == IntPtr.Zero || !opts.ShowDragPreview || !opts.Enabled
+            || !_engine.Active || !_engine.Config.Enabled)
+        {
+            _preview.Hide();
+            return;
+        }
+
+        try
+        {
+            var hwnd = _dragging;
+            if (!_known.TryGetValue(hwnd, out var before)) { _preview.Hide(); return; }
+            if (!Native.IsWindow(hwnd) || !Native.GetWindowRect(hwnd, out var after)) { _preview.Hide(); return; }
+
+            var toHandle = Native.MonitorFromWindow(hwnd, Native.MONITOR_DEFAULTTONULL);
+            if (toHandle == IntPtr.Zero || toHandle == before.MonitorHandle) { _preview.Hide(); return; }
+
+            var monitors = _engine.Monitors;
+            var from = monitors.FirstOrDefault(m => m.Handle == before.MonitorHandle);
+            var to = monitors.FirstOrDefault(m => m.Handle == toHandle);
+            if (from is null || to is null || !_engine.NeedsCorrection(from, to)) { _preview.Hide(); return; }
+            if (!IsRealAppWindow(hwnd, opts, GetProcessName(hwnd))) { _preview.Hide(); return; }
+            if (!IsGeometryEligible(hwnd, after, to, opts)) { _preview.Hide(); return; }
+
+            if (!TryComputePlacement(before.Rect, after, from, to, anchorOnCursor: true, opts,
+                    out var target, out _, out _, out _))
+            {
+                _preview.Hide();
+                return;
+            }
+
+            _preview.Show(target, (byte)Math.Clamp(opts.DragPreviewOpacity, 20, 255));
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Drag preview update failed.", ex);
+            _preview.Hide();
         }
     }
 
@@ -234,9 +289,19 @@ internal sealed class WindowScaler : IDisposable
 
         var processName = GetProcessName(hwnd);
 
-        if (!opts.Enabled) { Remember(hwnd); RaiseTransition(hwnd, from, to, processName); return; }
         if (!_engine.NeedsCorrection(from, to)) { Remember(hwnd); return; }
-        if (!IsEligible(hwnd, after, to, opts, processName)) { Remember(hwnd); return; }
+        if (!IsRealAppWindow(hwnd, opts, processName)) { Remember(hwnd); return; }
+
+        // Zoom and geometry are independent corrections and must not share a
+        // veto. A maximized window keeps the size the display gives it, but its
+        // *content* still needs zooming — that is precisely the case of a
+        // maximized chat or browser window dragged to the other screen. Gating
+        // the notification on geometry eligibility silently disabled zoom for
+        // every maximized window.
+        RaiseTransition(hwnd, from, to, processName);
+
+        if (!opts.Enabled) { Remember(hwnd); return; }
+        if (!IsGeometryEligible(hwnd, after, to, opts)) { Remember(hwnd); return; }
 
         // Debounce: a window bouncing between displays must not be resized twice
         // in a row before the application has repainted.
@@ -244,25 +309,14 @@ internal sealed class WindowScaler : IDisposable
         var sinceLast = (now - before.LastActionTicks) / (double)Stopwatch.Frequency;
         if (before.LastActionTicks != 0 && sinceLast < 0.25) { Remember(hwnd); return; }
 
-        double desired = _engine.TransitionFactor(from, to);
-        double observed = before.Rect.Width > 0 ? after.Width / (double)before.Rect.Width : 1.0;
-        if (!double.IsFinite(observed) || observed <= 0.01) observed = 1.0;
+        if (!TryComputePlacement(before.Rect, after, from, to, anchorOnCursor, opts,
+                out var target, out double desired, out double observed, out double correction))
+        {
+            Remember(hwnd);
+            return;
+        }
 
-        double correction = desired / observed;
-        if (!double.IsFinite(correction) || Math.Abs(correction - 1.0) <= 0.01) { Remember(hwnd); return; }
-
-        int newW = (int)Math.Round(after.Width * correction);
-        int newH = (int)Math.Round(after.Height * correction);
-
-        // A correction that enlarges a window past the destination's work area
-        // would push its controls off-screen. Preserving the aspect ratio while
-        // fitting is strictly better than honouring an impossible size.
-        FitToWorkArea(to, ref newW, ref newH);
-
-        if (newW < opts.MinWindowSize || newH < opts.MinWindowSize) { Remember(hwnd); return; }
-
-        var (x, y) = ComputeOrigin(after, newW, newH, anchorOnCursor);
-        ClampToWorkArea(to, newW, newH, ref x, ref y);
+        int newW = target.Width, newH = target.Height, x = target.Left, y = target.Top;
 
         // Record the destination first: our own SetWindowPos will fire
         // LOCATIONCHANGE, and it must not look like a fresh transition.
@@ -292,6 +346,42 @@ internal sealed class WindowScaler : IDisposable
         var handler = Transitioned;
         if (handler is null) return;
         handler(new Transition(hwnd, from, to, _engine.TransitionFactor(from, to), processName));
+    }
+
+    /// <summary>
+    /// Works out where and at what size the window should end up. Shared by the
+    /// real correction and by the drag preview, so the outline the user sees is
+    /// computed by exactly the same code that will move the window.
+    /// </summary>
+    private bool TryComputePlacement(
+        Native.RECT beforeRect, Native.RECT afterRect,
+        MonitorInfo from, MonitorInfo to,
+        bool anchorOnCursor, WindowScalingOptions opts,
+        out Native.RECT target, out double desired, out double observed, out double correction)
+    {
+        target = default;
+
+        desired = _engine.TransitionFactor(from, to);
+        observed = beforeRect.Width > 0 ? afterRect.Width / (double)beforeRect.Width : 1.0;
+        if (!double.IsFinite(observed) || observed <= 0.01) observed = 1.0;
+
+        correction = desired / observed;
+        if (!double.IsFinite(correction) || Math.Abs(correction - 1.0) <= 0.01) return false;
+
+        int w = (int)Math.Round(afterRect.Width * correction);
+        int h = (int)Math.Round(afterRect.Height * correction);
+
+        // A correction that enlarges a window past the destination's work area
+        // would push its controls off-screen. Preserving the aspect ratio while
+        // fitting is strictly better than honouring an impossible size.
+        FitToWorkArea(to, ref w, ref h);
+        if (w < opts.MinWindowSize || h < opts.MinWindowSize) return false;
+
+        var (x, y) = ComputeOrigin(afterRect, w, h, anchorOnCursor);
+        ClampToWorkArea(to, w, h, ref x, ref y);
+
+        target = new Native.RECT { Left = x, Top = y, Right = x + w, Bottom = y + h };
+        return true;
     }
 
     /// <summary>
@@ -342,23 +432,44 @@ internal sealed class WindowScaler : IDisposable
         else y = work.Top;
     }
 
-    private bool IsEligible(IntPtr hwnd, Native.RECT rect, MonitorInfo destination,
-        WindowScalingOptions opts, string processName)
+    /// <summary>
+    /// Is this a genuine top-level application window the user is looking at?
+    /// Decides whether a transition is worth reporting at all — including for
+    /// zoom, which does not care about the window's geometry.
+    /// </summary>
+    private static bool IsRealAppWindow(IntPtr hwnd, WindowScalingOptions opts, string processName)
     {
         if (!Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return false;
         if (Native.GetAncestor(hwnd, Native.GA_ROOT) != hwnd) return false;
-        if (opts.SkipMaximized && Native.IsZoomed(hwnd)) return false;
 
         long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE).ToInt64();
         long exStyle = Native.GetWindowLongPtr(hwnd, Native.GWL_EXSTYLE).ToInt64();
 
         if ((style & Native.WS_CHILD) != 0) return false;
-        if ((style & Native.WS_THICKFRAME) == 0) return false;      // not resizable
         if ((exStyle & Native.WS_EX_TOOLWINDOW) != 0) return false;
 
         // Cloaked windows are UWP shells kept alive but invisible.
         if (Native.DwmGetWindowAttribute(hwnd, Native.DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0
             && cloaked != 0) return false;
+
+        foreach (var excluded in opts.ExcludedProcesses)
+            if (string.Equals(excluded, processName, StringComparison.OrdinalIgnoreCase)) return false;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Can this window's rectangle be changed meaningfully? Separate from
+    /// <see cref="IsRealAppWindow"/> so that a window we must not resize can
+    /// still have its content zoomed.
+    /// </summary>
+    private static bool IsGeometryEligible(IntPtr hwnd, Native.RECT rect,
+        MonitorInfo destination, WindowScalingOptions opts)
+    {
+        if (opts.SkipMaximized && Native.IsZoomed(hwnd)) return false;
+
+        long style = Native.GetWindowLongPtr(hwnd, Native.GWL_STYLE).ToInt64();
+        if ((style & Native.WS_THICKFRAME) == 0) return false;      // not resizable
 
         if (rect.Width < opts.MinWindowSize || rect.Height < opts.MinWindowSize) return false;
 
@@ -368,9 +479,6 @@ internal sealed class WindowScaler : IDisposable
             if (rect.Left <= b.Left && rect.Top <= b.Top && rect.Right >= b.Right && rect.Bottom >= b.Bottom)
                 return false;
         }
-
-        foreach (var excluded in opts.ExcludedProcesses)
-            if (string.Equals(excluded, processName, StringComparison.OrdinalIgnoreCase)) return false;
 
         return true;
     }

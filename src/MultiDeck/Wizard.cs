@@ -286,8 +286,10 @@ internal static class Wizard
 
         foreach (var profile in engine.Config.Zoom.Profiles)
         {
-            sb.AppendLine("  " + string.Join(", ", profile.Processes.Take(8))
-                + (profile.Processes.Count > 8 ? ", …" : ""));
+            if (!profile.Enabled) continue;
+            sb.AppendLine("  " + (profile.Name.Length > 0 ? profile.Name + ": " : "")
+                + string.Join(", ", profile.Processes.Take(6))
+                + (profile.Processes.Count > 6 ? ", …" : ""));
             foreach (var m in targets)
             {
                 double target = engine.RelativeScale(m);

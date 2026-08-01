@@ -73,12 +73,69 @@ internal static class Native
     public const long WS_THICKFRAME = 0x00040000L;
     public const long WS_CAPTION = 0x00C00000L;
     public const long WS_CHILD = 0x40000000L;
+    public const uint WS_POPUP = 0x80000000;
     public const long WS_EX_TOOLWINDOW = 0x00000080L;
     public const long WS_EX_NOACTIVATE = 0x08000000L;
+    public const uint WS_EX_LAYERED = 0x00080000;
+    public const uint WS_EX_TRANSPARENT = 0x00000020;
+    public const uint WS_EX_TOPMOST = 0x00000008;
 
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_HIDEWINDOW = 0x0080;
     public const uint SWP_ASYNCWINDOWPOS = 0x4000;
+
+    public static readonly IntPtr HWND_TOPMOST = new(-1);
+
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+
+    public const uint LWA_ALPHA = 0x2;
+
+    [DllImport("user32.dll")]
+    public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint colorKey, byte alpha, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+
+    [DllImport("user32.dll")]
+    public static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRectRgn(int l, int t, int r, int b);
+
+    [DllImport("gdi32.dll")]
+    public static extern int CombineRgn(IntPtr dest, IntPtr a, IntPtr b, int mode);
+
+    public const int RGN_DIFF = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public bool fErase;
+        public RECT rcPaint;
+        public bool fRestore;
+        public bool fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)] public byte[] rgbReserved;
+    }
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT ps);
+
+    [DllImport("user32.dll")]
+    public static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT ps);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetClientRect(IntPtr hwnd, out RECT rect);
+
+    [DllImport("user32.dll")]
+    public static extern bool InvalidateRect(IntPtr hwnd, IntPtr rect, bool erase);
+
+    public const uint WM_PAINT = 0x000F;
 
     public const uint GA_ROOT = 2;
 

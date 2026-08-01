@@ -39,12 +39,33 @@ internal sealed class WindowScalingOptions
     /// <summary>Delay before acting on a programmatic move, letting animations settle.</summary>
     public int SettleDelayMs { get; set; } = 150;
 
+    /// <summary>
+    /// Outlines the destination size while a window is being dragged onto a
+    /// display of different density. The window itself cannot be corrected
+    /// before the mouse is released, so this is what makes it possible to place
+    /// it accurately.
+    /// </summary>
+    public bool ShowDragPreview { get; set; } = true;
+
+    /// <summary>Opacity of the drag outline, 20-255.</summary>
+    public int DragPreviewOpacity { get; set; } = 170;
+
     /// <summary>Windows smaller than this (either axis, in pixels) are left alone.</summary>
     public int MinWindowSize { get; set; } = 120;
 }
 
 internal sealed class ZoomProfile
 {
+    /// <summary>Free-text label, so the file explains itself.</summary>
+    public string Name { get; set; } = "";
+
+    /// <summary>
+    /// Lets a shipped profile exist without being active — used for
+    /// applications where automatic zoom has a real downside the user should
+    /// opt into knowingly.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
     public List<string> Processes { get; set; } = new();
 
     public string ResetKey { get; set; } = "ctrl+0";
@@ -75,14 +96,25 @@ internal sealed class ZoomOptions
     {
         new ZoomProfile
         {
-            // Chromium and Electron share one zoom ladder. 75% is a native stop,
-            // so on a 1440p/1080p pair the match is exact.
+            Name = "Chromium and Electron",
+            // One ladder covers the whole family. 75% is a native stop, so on a
+            // 1440p/1080p pair of the same size the match is exact.
             Processes = new List<string>
             {
-                "chrome", "msedge", "brave", "vivaldi", "opera", "thorium",
-                "spotify", "vesktop", "discord", "chatgpt", "claude", "stremio",
-                "slack", "notion", "obsidian", "whatsapp", "signal", "postman",
-                "figma", "teams", "code - insiders",
+                // browsers
+                "chrome", "msedge", "brave", "vivaldi", "opera", "operagx", "thorium", "chromium",
+                // chat and media
+                "spotify", "vesktop", "discord", "discordptb", "discordcanary",
+                "slack", "teams", "whatsapp", "signal", "telegram", "element",
+                "stremio", "plex", "youtubemusic",
+                // AI and productivity
+                "chatgpt", "claude", "perplexity", "notion", "obsidian", "logseq",
+                "todoist", "linear", "figma", "miro",
+                // developer tools
+                "postman", "insomnia", "bruno", "antigravity", "cursor", "windsurf",
+                "termius", "mongodbcompass", "azuredatastudio", "beekeeper-studio",
+                // password managers
+                "1password", "bitwarden", "proton pass",
             },
             ResetKey = "ctrl+0",
             StepDownKey = "ctrl+minus",
@@ -90,20 +122,51 @@ internal sealed class ZoomOptions
         },
         new ZoomProfile
         {
+            Name = "Visual Studio Code",
             // VS Code zooms by powers of 1.2 and resets on Ctrl+NumPad0.
-            // window.zoomPerWindow (on by default) keeps this per-window.
-            Processes = new List<string> { "code" },
+            // window.zoomPerWindow (on by default) keeps this per-window, which
+            // is exactly what makes per-display zoom possible here.
+            Processes = new List<string> { "code", "code - insiders", "vscodium" },
             ResetKey = "ctrl+numpad0",
             StepDownKey = "ctrl+minus",
             Ladder = new List<double> { 1.0, 0.8333, 0.6944, 0.5787, 0.4823 },
         },
         new ZoomProfile
         {
-            // Windows Terminal steps the font size by 1pt from a 12pt default.
+            Name = "Windows Terminal",
+            // Steps the font size by 1pt from the 12pt default, so the ladder is
+            // n/12. Three steps lands on exactly 0.75.
             Processes = new List<string> { "windowsterminal", "wt" },
             ResetKey = "ctrl+0",
             StepDownKey = "ctrl+minus",
             Ladder = new List<double> { 1.0, 11 / 12.0, 10 / 12.0, 9 / 12.0, 8 / 12.0, 7 / 12.0 },
+        },
+        new ZoomProfile
+        {
+            Name = "Notepad",
+            // Windows 10 1809+ Notepad zooms in 10% steps.
+            Processes = new List<string> { "notepad" },
+            ResetKey = "ctrl+0",
+            StepDownKey = "ctrl+minus",
+            Ladder = new List<double> { 1.0, 0.90, 0.80, 0.70, 0.60, 0.50 },
+        },
+        new ZoomProfile
+        {
+            // Off by default, and deliberately so. Firefox has no 75% stop, and
+            // its zoom is per *site* and persistent: driving it from here would
+            // quietly rewrite the zoom level of every site you visit on the
+            // secondary display. It also only scales page content — tabs and the
+            // address bar stay at 100%.
+            //
+            // For a whole-UI match, set layout.css.devPixelsPerPx in about:config
+            // instead. That is global to Firefox, so it only makes sense if
+            // Firefox lives on the lower-density display.
+            Name = "Firefox (content only — opt in, see comment)",
+            Enabled = false,
+            Processes = new List<string> { "firefox", "librewolf", "waterfox", "zen" },
+            ResetKey = "ctrl+0",
+            StepDownKey = "ctrl+minus",
+            Ladder = new List<double> { 1.0, 0.90, 0.80, 0.67, 0.50 },
         },
     };
 }
