@@ -1,0 +1,231 @@
+# Multi-Deck
+
+**Visual parity between Windows displays of different pixel densities.**
+
+If you put a 27" 1440p monitor next to a 27" 1080p monitor, everything on the
+1080p one is 33% bigger. Windows cannot fix this, because **it has no display
+scale factor below 100%**. Multi-Deck corrects what can actually be corrected —
+natively, without resampling anything.
+
+*(Version française plus bas.)*
+
+---
+
+## The problem, stated precisely
+
+Two displays of the same physical width but different resolutions have different
+pixel densities:
+
+| Display | Resolution | Diagonal | Density |
+| --- | --- | --- | --- |
+| 27" 1440p | 2560 × 1440 | 27" | ≈ 108.9 PPI |
+| 27" 1080p | 1920 × 1080 | 27" | ≈ 81.7 PPI |
+
+To make a UI element look the same physical size on both, the 1080p display
+needs a scale factor of `81.7 / 108.9 = 0.75` — exactly 75%, which is just
+`1080 / 1440`.
+
+Windows will not do that. This is not a UI limitation, it is enforced in the
+composition engine:
+
+- [Microsoft's OEM documentation](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dpi-related-apis-and-registry-settings):
+  *"All display scale factors in this mode are constrained to be one of these
+  four values: 100%, 125%, 150%, 200%"*, and `LogPixels` is *"limited to the
+  range (100%-500%)"*.
+- Microsoft support, [on this exact scenario](https://learn.microsoft.com/en-us/answers/questions/4136303/1080p-monitor-scale-too-big-at-100-when-running-a):
+  *"Unfortunately, the system limit is only 100%, which is by design."*
+- Measured directly: `DisplayConfigGetDeviceInfo` with the undocumented
+  `GET_DPI_SCALE` request reports `minScaleRel = 0` — no headroom below the
+  recommended value. Writing a lower value through `SET_DPI_SCALE` **returns
+  `ERROR_SUCCESS` and is stored**, but `GetDpiForMonitor` keeps reporting 96 DPI.
+  The value is accepted and then ignored.
+
+The same clamping applies to the mouse pointer: `CursorBaseSize` accepts a value
+below 32, stores it, and `SM_CXCURSOR` still reports 32 with a 32 × 32 bitmap.
+
+So the honest conclusion is: **you cannot shrink the Windows UI itself.** You can
+only make individual applications render smaller — which, unlike a GPU
+downscale, is genuinely sharp because the application rasterises at the final
+size.
+
+## What Multi-Deck does
+
+| Feature | Mechanism | Result |
+| --- | --- | --- |
+| **Window rescaling** | `SetWinEventHook` on move/size events, then `SetWindowPos` | A window dragged to a lower-density display keeps the same *physical* footprint |
+| **Application zoom** | Sends the app's own zoom shortcut via `SendInput` | Content re-rendered natively at the corrected size — sharp, not resampled |
+| **Cursor scaling** | `SetSystemCursor` with a scaled cursor set | Pointer keeps the same apparent size across displays |
+| **Taskbar** | `MMTaskbarEnabled`, with backup and restore | Optionally hides the taskbar on secondary displays |
+
+The correction ratio is **derived from the panels themselves**: Multi-Deck reads
+each display's EDID from the driver store, extracts its true physical
+dimensions, and computes the density ratio. No monitor model is hard-coded.
+Reinstall Windows, plug in different screens, run the setup wizard again.
+
+### What it deliberately does not do
+
+- The **taskbar**, **Explorer**, **dialog boxes**, **context menus**, the
+  **notification area** and **system title bars** cannot be rendered below 100%.
+  Nothing in user space can change that.
+- Applications with no zoom command of their own are not affected.
+- Fullscreen games follow the resolution, not the DPI.
+- No GPU downscaling (AMD VSR / NVIDIA DSR). It would correct everything, but it
+  resamples the whole desktop and destroys ClearType subpixel rendering. If you
+  want that, enable it in your driver — it is not this tool's job.
+
+## Install
+
+Requires the .NET 8 SDK and the MSVC toolchain (Visual Studio "Desktop
+development with C++") to build. The resulting executable needs neither.
+
+```powershell
+git clone <this-repo>
+cd Multi-Deck
+.\build.ps1 -Install -Run
+```
+
+On first launch a setup wizard detects your displays, shows the computed ratios
+and asks which corrections you want.
+
+## Usage
+
+```
+MultiDeck.exe                 Run the agent (setup wizard on first launch)
+MultiDeck.exe --setup         Re-run the setup wizard
+MultiDeck.exe --install       Register autostart for the current user
+MultiDeck.exe --uninstall     Remove autostart, restore everything it changed
+MultiDeck.exe --uninstall --purge   ... and delete config and logs
+MultiDeck.exe --restore       Restore cursors and taskbar, keep config
+MultiDeck.exe --status        Print detected displays and current settings
+```
+
+Everything else is on the notification-area icon: toggles for each correction,
+autostart, reload configuration, open the log, restore cursors, and exit.
+
+**Emergency stop:** `Ctrl+Alt+Shift+D` disables every correction and restores the
+system cursors immediately. Configurable via `panicHotkey`.
+
+## Configuration
+
+`%LOCALAPPDATA%\Multi-Deck\config.json` — hand-editable, then *Reload
+configuration from disk* in the tray menu.
+
+```jsonc
+{
+  "referenceMonitor": "IVM669B#12277430A1187",  // the display everything matches
+  "monitors": {
+    "ACR0DF0#K621099643W01": {
+      "name": "EK271 G",
+      "manage": true,
+      "scaleOverride": null                     // null = derive from EDID density
+    }
+  },
+  "windowScaling": { "enabled": true, "excludedProcesses": ["steam", "cs2"] },
+  "zoom": { "enabled": true },
+  "cursor": { "enabled": true, "baseSize": 32 },
+  "taskbar": { "hideOnSecondaryDisplays": false },
+  "panicHotkey": "ctrl+alt+shift+d"
+}
+```
+
+Monitor keys are `<EDID hardware id>#<serial>`, which survive reboots, dock
+cycles and display-index reshuffles.
+
+### Zoom profiles
+
+Each profile declares the zoom factors an application can reach by pressing its
+step-down shortcut *n* times after a reset. Multi-Deck picks the entry closest to
+the display's ratio, so one profile works on any hardware combination.
+
+```jsonc
+{
+  "processes": ["chrome", "msedge", "spotify", "vesktop", "chatgpt"],
+  "resetKey": "ctrl+0",
+  "stepDownKey": "ctrl+minus",
+  "ladder": [1.0, 0.90, 0.80, 0.75, 0.67, 0.50]
+}
+```
+
+Chromium and Electron have a native 75% stop, so on a 1440p/1080p pair the match
+is exact. Built-in profiles cover Chromium/Electron, VS Code (which zooms by
+powers of 1.2 and resets on `Ctrl+NumPad0`) and Windows Terminal (1pt font
+steps).
+
+**Firefox is intentionally absent.** Its zoom stops do not include 75%, and the
+only setting that scales its whole interface — `layout.css.devPixelsPerPx` — is
+global to Firefox and cannot be applied per display. Set it to `0.75` in
+`about:config` if Firefox lives on the lower-density screen.
+
+## Safety
+
+- No driver, no DLL injection, no kernel hook, no service, no elevation.
+- No network access of any kind. No telemetry.
+- The only registry values ever written are the autostart entry and — if you ask
+  for it — the multi-monitor taskbar setting, whose previous state is recorded in
+  `state.json` before the first change.
+- System cursors are restored on exit, on panic, on unhandled exception and on
+  process exit.
+- `--uninstall` puts everything back.
+
+## How it works
+
+`WindowScaler` measures rather than assumes. It records the window rectangle
+before a move and reads it again after: Windows may already have rescaled it
+(per-monitor-aware applications under mixed DPI) or left it untouched
+(everything else). Dividing the desired ratio by the observed one handles both
+cases without having to guess the application's DPI awareness mode.
+
+```
+'code' PL2745Q -> EK271 G: desired=0.750 observed=1.000 applied=0.750 880x640 -> 660x480
+```
+
+Display topology is rebuilt on `WM_DISPLAYCHANGE`, `WM_DEVICECHANGE`, resume
+from sleep, session unlock and Explorer restart, always after a settle delay so
+a burst of hot-plug events is coalesced.
+
+## Build requirements
+
+- .NET 8 SDK
+- MSVC toolchain with `link.exe` (NativeAOT links natively)
+- Windows 10 1809+ or Windows 11
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+---
+
+# Multi-Deck (français)
+
+**Parité visuelle entre écrans Windows de densités différentes.**
+
+Un 27" 1440p à côté d'un 27" 1080p : tout est 33% plus gros sur le second.
+Windows ne peut pas le corriger, car **il n'expose aucun facteur d'échelle
+inférieur à 100%**. Ce n'est pas une limite de l'interface : l'API
+`DisplayConfigSetDeviceInfo` accepte bien une valeur inférieure et la mémorise,
+mais `GetDpiForMonitor` continue de renvoyer 96 DPI. Le moteur de composition la
+ramène systématiquement à 100%. Même plancher pour le curseur : `CursorBaseSize`
+accepte une valeur sous 32 et l'ignore.
+
+Multi-Deck corrige donc ce qui est réellement corrigeable :
+
+- **les fenêtres** sont redimensionnées au passage d'un écran à l'autre pour
+  occuper la même surface physique ;
+- **les applications** reçoivent leur propre raccourci de zoom, donc leur contenu
+  est rendu nativement à la bonne taille — net, sans rééchantillonnage ;
+- **le curseur** est remplacé par une copie réduite via `SetSystemCursor` ;
+- **la barre des tâches** peut être masquée sur les écrans secondaires (c'est la
+  seule action possible la concernant).
+
+Le rapport de correction est **calculé à partir des panneaux eux-mêmes** : lecture
+de l'EDID, extraction des dimensions physiques réelles, calcul du rapport de
+densité. Aucun modèle d'écran n'est codé en dur.
+
+Ne seront jamais corrigés : la barre des tâches elle-même, l'Explorateur, les
+boîtes de dialogue, les menus contextuels, la zone de notification, les barres de
+titre système, les applications sans zoom propre, et les jeux en plein écran.
+
+**Arrêt d'urgence :** `Ctrl+Alt+Shift+D`.
+
+Aucun pilote, aucune injection de DLL, aucun service, aucun droit administrateur,
+aucun accès réseau, aucune télémétrie. `--uninstall` remet tout en état.
