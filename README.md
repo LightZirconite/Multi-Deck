@@ -216,6 +216,61 @@ a burst of hot-plug events is coalesced.
 - MSVC toolchain with `link.exe` (NativeAOT links natively)
 - Windows 10 1809+ or Windows 11
 
+## Linux (KDE Plasma / Wayland)
+
+`linux/` contains a Python port for KDE Plasma 6 on Wayland. The problem is
+different there: **KWin already scales each output independently**, natively
+and sharply, for every Wayland application — it just never derives the scale
+from the panels. That derivation is what this port provides.
+
+| Windows feature | Linux/KDE port |
+| --- | --- |
+| Window rescaling | Per-output compositor scale via `kscreen-doctor`, derived from EDID (`scaling.mode`: `off` / `once` / `watch`) |
+| X11 (XWayland) leftovers | Opt-in geometry correction in a KWin script (`windowScaling.x11CorrectionProcesses`), same measure-don't-assume rule |
+| Drag preview | *Mostly unnecessary* — KWin rescales windows live while you drag, so what you see is the final result; the Windows preview frame only existed because Windows cannot do that. `workspace.showOutline()` still covers the opt-in X11 correction |
+| Application zoom | Same profiles, keys sent by `ydotool`. **Auto-suppressed while per-output scales are in effect** (the compositor already equalizes content; zooming would double-correct). Escape hatch: `zoom.evenWhenScaled` |
+| Cursor scaling | *Not ported* — KWin scales the pointer per output natively |
+| Taskbar | *Not ported* — Plasma panels follow their screen |
+| Tray, wizard, panic hotkey | StatusNotifierItem, kdialog, KWin script shortcut |
+
+**Never resized by the script:** native Wayland windows — they keep their
+logical size across outputs, so with the right per-output scales their
+physical size is already correct. Correcting them again would double-apply.
+
+**Layout integrity:** a scale change alters an output's logical size, so
+every apply also repositions the outputs in the same atomic
+`kscreen-doctor` call. Without that, the logical rectangles overlap and
+KWin duplicates the shared region on both screens.
+
+**Known limitation:** X11 overlay windows that position themselves in
+absolute coordinates (screen indicators like OpenWhispr's recording dot,
+some widgets) keep their stale position after a layout change. Restart the
+affected app once; it re-anchors to the new geometry. Normal application
+windows are unaffected.
+
+### Quick start
+
+```bash
+cd linux
+./install.sh                      # = python3 -m multideck --install
+python3 -m multideck --status     # displays, densities, ratios, targets
+python3 -m multideck --setup      # first-run wizard (runs on first start too)
+python3 -m multideck              # the resident agent
+```
+
+- Config: `~/.config/Multi-Deck/config.json` (watched; edits apply live)
+- State and logs: `~/.local/share/Multi-Deck/` (`state.json` holds the
+  pre-Multi-Deck scales; `--restore` reapplies them)
+- Panic shortcut: `Ctrl+Alt+Shift+D`, rebindable in System Settings like any
+  KWin script shortcut
+- Remove: `python3 -m multideck --uninstall` (or `--purge` to also delete
+  config, state and logs)
+
+Requires only what a Plasma desktop already has: Python 3 with
+python-gobject, `kscreen-doctor`, `kpackagetool6`, `kdialog`, `kdotool`, and
+`ydotool` + `ydotoold` for the zoom feature (the agent runs fine without
+them; zoom just stays off).
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).

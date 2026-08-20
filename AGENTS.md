@@ -149,3 +149,92 @@ a regression.
   `TASKDIALOGCONFIG`, the delegate fields kept alive for the hooks, the
   measure-don't-assume ratio.
 - Every `catch` either logs or has a comment saying why swallowing is correct.
+
+## Linux port (linux/)
+
+A Python 3 port for KDE Plasma 6 / Wayland lives in `linux/`. The Windows
+rules translate as follows:
+
+1. **No elevation, ever.** Same rule. Everything runs as the user; ydotool
+   talks to the user's own ydotoold socket.
+2. **No network.** Same rule.
+3. **EDID-derived only.** Same rule. EDID comes from
+   `/sys/class/drm/card*-*/edid` — `stat` reports 0 bytes but reading yields
+   the real blob; always read fully, never trust the size.
+4. **Restorable state.** The global state here is per-output compositor
+   scale. Before the first real apply, `kscreen.py` records each touched
+   output's scale in `state.json` (`originalScales`); `--restore` and
+   `--uninstall` reapply them.
+5. **Every `except` logs or says why swallowing is correct.** Same rule.
+
+Architecture:
+
+```
+__main__.py     CLI: bare = daemon; status, setup, install, apply, restore,
+                uninstall, purge, diagnose
+edid.py         sysfs enumeration + EDID parser (port of Displays.cs checks)
+engine.py       display model, reference, ratios (port of Engine.cs)
+kscreen.py      kscreen-doctor wrapper: query (-j JSON), atomic apply,
+                originalScales backup/restore
+daemon.py       GLib loop: sysfs topology poll (2 s, 1.5 s debounce), config
+                hot-reload (0.7 s settle), flock single instance, D-Bus
+                service org.multideck.Agent1
+zoom.py         port of ZoomController.cs; keys via ydotool; SafeToSend via
+                kdotool + EVIOCGKEY
+tray.py         StatusNotifierItem + com.canonical.dbusmenu by hand over Gio
+wizard.py       kdialog first-run flow + XDG autostart helpers
+install.py      deploy/teardown/diagnose; install.sh is a thin wrapper
+strings.py      EN/FR table
+kwin-script/    KWin 6 companion script: X11 opt-in geometry correction
+                (measure, don't assume), drag outline, panic shortcut
+```
+
+Reference-display fallback differs deliberately: the **lowest-density
+enabled** display, not the primary, so every target scale is >= 1.0.
+`referenceMonitor` still wins when set.
+
+Facts established by measurement (Linux side; re-verify before
+contradicting):
+
+- `X-Plasma-API` must be a **top-level** key in a KWin script's
+  `metadata.json`. Inside `KPlugin` the script silently never loads
+  (`isScriptLoaded` false, no error logged).
+- The KWin 6 script engine has **no `setTimeout`** — feature-detect and fall
+  back to immediate correction at `interactiveMoveResizeFinished`.
+- dbusmenu over PyGObject: elements of an `av` array must be explicit
+  `GLib.Variant("(ia{sv}av)", …)` ("Expected GLib.Variant, but got tuple"
+  otherwise), and `dict.get(prop) or default` is wrong for Variants —
+  `GLib.Variant("b", False)` is falsy.
+- `kscreen-doctor -j` per-output fields: `name`, `enabled`, `connected`,
+  `scale`, `priority` (1 = primary), `rotation`, `currentModeId`,
+  `modes[].size`. The output's top-level `size` is already rotated; take the
+  resolution from the current **mode** or orientation matching breaks.
+- **Changing an output's scale changes its logical size, and neighbours must
+  be repositioned in the same atomic `kscreen-doctor` call.** 1920 px at
+  scale 0.75 becomes 2560 logical px wide; leave the next output at x=1920
+  and the logical rectangles overlap — KWin then *duplicates the shared
+  region on both screens*. Observed live: apply alone → left part of the
+  desktop mirrored on the second screen, windows displaced, maximized
+  windows not covering the panel. `kscreen.layout_positions` exists because
+  of this.
+- With per-output scales applied, the compositor equalizes geometry **and**
+  content density for every window — auto-zoom keystrokes on top of that
+  double-correct the content. `zoom.py` suppresses zoom when
+  `scaling.mode != "off"` unless `zoom.evenWhenScaled` is set.
+- KWin script `print()` lands in the journal as plain `kwin_wayland[...]:`
+  lines (no `js:` prefix here).
+
+Testing pitfalls (Linux side):
+
+- Never run `kdialog` from an automated test: it blocks waiting for a human.
+  wizard.py keeps its logic in kdialog-free functions for that reason.
+- Never fire ydotool sequences in tests; the guard abort path (active-window
+  mismatch) is the safe evidence.
+- Never test `--uninstall`/`--purge` against the real HOME: redirect
+  `XDG_CONFIG_HOME`/`XDG_DATA_HOME` to a tmp dir. kpackagetool6 honors
+  `XDG_DATA_HOME`, so the real KWin script is safe in a redirected run —
+  verified.
+- `kscreen-doctor` changes the live session; tests use `--dry-run`. Never run
+  a real `--apply` (or anything else that reconfigures displays) on the
+  user's session without an explicit request — a wrong layout there is
+  immediately visible and disruptive.

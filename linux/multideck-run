@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Launches the installed Multi-Deck package (bin/ holds the multideck package).
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHONPATH="$here" exec python3 -m multideck "$@"

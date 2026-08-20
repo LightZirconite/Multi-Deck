@@ -5,3 +5,7 @@ dist/
 *.suo
 .vs/
 *.log
+
+# Python (linux/)
+__pycache__/
+*.pyc
