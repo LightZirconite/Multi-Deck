@@ -221,6 +221,16 @@ contradicting):
   content density for every window — auto-zoom keystrokes on top of that
   double-correct the content. `zoom.py` suppresses zoom when
   `scaling.mode != "off"` unless `zoom.evenWhenScaled` is set.
+- **Sub-100% output scales break XWayland clients.** With an output at
+  0.75, observed live: an Electron/X11 app (Spotify) maximized onto only
+  the top-left part of the output, and an X11 overlay (OpenWhispr's
+  indicator) anchored to stale absolute coordinates after the layout
+  moved. Wayland-native apps were unaffected. `engine.target_scales`
+  therefore refuses targets below 1.0 — equalize upward (lowest-density
+  display stays at 1.0), never downward.
+- XWayland clients see the layout through an emulated XRandR whose sizes
+  follow the *logical* output sizes; apps that cache absolute coordinates
+  at startup keep them across layout changes until restarted.
 - KWin script `print()` lands in the journal as plain `kwin_wayland[...]:`
   lines (no `js:` prefix here).
 

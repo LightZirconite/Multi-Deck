@@ -197,12 +197,26 @@ class Engine:
 
     def target_scales(self) -> dict[str, float]:
         """{connector: compositor scale} for every managed, enabled output
-        whose current scale differs from the target by more than 1%."""
+        whose current scale differs from the target by more than 1%.
+
+        Targets are clamped to >= 1.0: sub-100% output scales break
+        XWayland clients (observed live on this machine: Electron/X11 apps
+        maximize onto only part of the output, overlay windows anchor to
+        stale absolute coordinates). Equalization must go *upward* — the
+        lowest-density display stays at 1.0 and the denser ones scale up.
+        A requested sub-1.0 target is refused and logged, not applied."""
         targets: dict[str, float] = {}
         for m in self.monitors:
             if not m.enabled or not self.is_managed(m):
                 continue
             target = round(self.relative_scale(m), 2)
+            if target < 1.0:
+                log.warn(
+                    f"{m.connector}: computed scale {target:.2f} is below "
+                    f"1.0; refusing (breaks XWayland apps). Pick the "
+                    f"lowest-density display as referenceMonitor instead."
+                )
+                continue
             if abs(m.current_scale - target) > 0.01:
                 targets[m.connector] = target
         return targets

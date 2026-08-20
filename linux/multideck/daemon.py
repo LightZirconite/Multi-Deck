@@ -316,6 +316,11 @@ class Daemon:
             self.eng.replace_config(self.config)
             log.info("config.json reloaded.")
             self._emit_changed("config")
+            # A config change can move the targets (reference display,
+            # overrides, manage flags) without any topology change, so the
+            # watch path must re-evaluate — otherwise the new settings only
+            # take effect on the next hotplug or restart.
+            self._schedule_refresh()
         except Exception as ex:
             log.error("Config reload failed.", ex)
         return False
