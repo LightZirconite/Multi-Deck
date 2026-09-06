@@ -105,7 +105,9 @@ before performing installation.
 
 After installation, log out/in or launch the installed binary. The installer
 stops a previous Python/Rust agent, reloads an already loaded KWin script,
-and replaces the autostart command. `status` distinguishes disabled automatic
+and replaces the autostart command. When migrating an existing Python install,
+it preserves the package and old launcher under `bin/python-migration-<pid>/`
+and redirects `multideck-run` to the native executable. `status` distinguishes disabled automatic
 output scaling from a running agent and exposes the configured mode. Python
 sources remain in `linux/multideck/` to preserve existing local work, but are
 not copied into the Rust installation or needed at runtime.

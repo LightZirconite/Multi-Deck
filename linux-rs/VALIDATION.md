@@ -6,9 +6,9 @@ Date: 2026-09-06. Workspace: Multi-Deck, Linux/KDE implementation.
 
 - Canonical build command: `./build-linux.sh --offline` (remove `--offline` to
   allow Cargo to obtain locked build dependencies).
-- Artifact: `dist/multideck`, version 0.1.0, 4,272,160 bytes (~4.07 MiB).
+- Artifact: `dist/multideck`, version 0.1.0, 4,280,728 bytes (~4.08 MiB).
 - ELF x86-64 PIE, stripped, dynamically linked; build reports GNU/Linux 6.1.0.
-- SHA-256: `f5291195030a0caf06e0d41472b658c3558ced8ce80eb9c302e617d732f5fbfe`.
+- SHA-256: `87dc405b52c7a62d0cfb83b4eb141d8d269fafdcf3e4be10398911160ba628a8`.
 - Compiler inspected: `rustc 1.98.0 (88d9e12ae 2026-08-18)`.
 - Final release build completed successfully. Embedded KWin script matches
   `linux/kwin-script/contents/code/main.js`; no Python runtime dependency.
@@ -21,14 +21,14 @@ Date: 2026-09-06. Workspace: Multi-Deck, Linux/KDE implementation.
 | --- | --- |
 | `cargo fmt --check` | Passed |
 | `cargo clippy --locked --offline --all-targets -- -D warnings` | Passed, no warnings |
-| Rust unit tests | 87 passed, 0 failed, 0 ignored |
+| Rust unit tests | 88 passed, 0 failed, 0 ignored |
 | Executable integration tests | 13 passed, 0 failed, 0 ignored |
 | `node --check` on KWin source | Passed |
 | Node KWin behavior tests | 7 passed, 0 failed, 0 skipped |
 | `bash -n build-linux.sh linux/install.sh linux-rs/check.sh` | Passed |
 | `git diff --check` | Passed |
 
-The 107 tests cover EDID parsing, fallback/reference behavior, unknown-density
+The 108 tests cover EDID parsing, fallback/reference behavior, unknown-density
 preservation, scale limits, layout computation, atomic write failure, large
 child stdout/stderr and timeout handling, configuration validation, zoom guards,
 tray/wizard models and IPC introspection.
@@ -72,8 +72,9 @@ reported 108.9 PPI and ratio 1.333. The only dry-run command was:
 kscreen-doctor output.DP-3.scale.1.33
 ```
 
-It was **not executed**. No installation, compositor reconfiguration, real
-keyboard injection or GUI dialog was performed on the user's desktop.
+That scale command was **not executed**. Installation/startup and disposable
+window checks were subsequently authorized and performed (see below). No real
+keyboard injection or setup dialog was used; output scales were preserved.
 
 ## Changes and remaining acceptance
 
@@ -90,12 +91,11 @@ Still unverified in the real session (requires interactive desktop use and,
 for scale changes, an explicit request):
 
 - Wizard cancellation/choices, tray rendering and tray actions under Plasma.
-- Real dragged and programmatic window round trips for both native Wayland
-  and XWayland apps, including preview and pause/resume.
+- Real mouse-drag round trips, preview and pause/resume across applications.
+  Programmatic Konsole round trips passed on Wayland and XWayland.
 - Physical dock reconnect, monitor replacement, suspend/resume.
 - Successful compositor apply/restore round trip and observed resulting sizes.
 - Real keyboard zoom delivery and application-specific zoom behavior.
-- Live upgrade from the currently installed Python agent.
 - Windows build/runtime; Windows code was outside this migration and unchanged.
 
 Known retained limits: mixed screen layouts flatten to the dominant axis;
@@ -139,4 +139,32 @@ unmanaged, and setup is complete. Install/start will preserve this configuration
 The Windows SDK is not installed here (`dotnet` is unavailable), so no Windows
 build is claimed. Its safety entrypoints were inspected and its source unchanged.
 
-Live installation/IPC/journal verification will be recorded after deployment.
+Live installation/IPC/journal verification is recorded below.
+
+The live installer exposed the old Python package directory occupying the
+native executable path. Migration now preserves that directory and launcher
+in a uniquely named backup, publishes the Rust binary, and redirects the old
+launcher to Rust. An isolated regression test covers migration and reinstall.
+
+## Live installation and runtime acceptance
+
+- `dist/multideck install` succeeded after the migration fix. Existing Python
+  package/launcher preserved in `bin/python-migration-1755202/`; the compatibility
+  launcher now runs Rust and `multideck-run --version` succeeds.
+- Installed binary SHA-256 equals the artifact above. The resident process was
+  PID 1756053; `/proc/1756053/exe` resolves to the installed native binary.
+- Config and state SHA-256 match their pre-install snapshots. Compositor scaling
+  remains off and existing output scales/positions were not reconfigured.
+- Autostart points at the native binary. D-Bus GetEnabled returns true and
+  GetCorrectionConfig returns mode all with the user's exclusions intact.
+- A second invocation exits with an already-running message; the first remains
+  resident. Plasma StatusNotifierWatcher registered its item with ID multideck.
+  Visual tray rendering/menu interactions remain unverified.
+- KWin isScriptLoaded returns true; installed JavaScript matches the canonical
+  source. The journal reports the daemon reachable and correction mode all.
+- Disposable Konsole windows, first native Wayland then QT_QPA_PLATFORM=xcb,
+  were moved DP-3 -> DP-2 -> DP-3. Both measured **800x600 -> 600x450 -> 800x600**.
+  KWin logged desired/applied 0.750 outbound and 1.333 on return. Only test
+  windows were manipulated, both were closed, and previous focus was restored.
+- No new agent runtime error appeared during those checks. Earlier installer
+  failure remains in the log as historical evidence. The agent stays running.

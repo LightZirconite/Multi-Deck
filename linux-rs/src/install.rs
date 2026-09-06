@@ -141,9 +141,48 @@ pub fn deploy_binary(bin_dir: &Path) -> io::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     fs::create_dir_all(bin_dir)?;
     let dest = bin_dir.join(KWIN_SCRIPT_ID);
+    let bytes = fs::read(&exe)?;
+    // The Python installer used this exact path for its package directory.
+    // Preserve it during migration and roll back if publishing fails.
+    let legacy_backup = if fs::symlink_metadata(&dest).is_ok_and(|m| m.is_dir()) {
+        let backup_root = bin_dir.join(format!("python-migration-{}", std::process::id()));
+        fs::create_dir(&backup_root)?;
+        let backup = backup_root.join(KWIN_SCRIPT_ID);
+        fs::rename(&dest, &backup)?;
+        Some(backup)
+    } else {
+        None
+    };
     // Publish a new inode: overwriting a running executable fails with
     // ETXTBSY, including when reinstalling from the installed binary itself.
-    config::atomic_write(&dest, &fs::read(&exe)?, 0o755)?;
+    if let Err(error) = config::atomic_write(&dest, &bytes, 0o755) {
+        if let Some(backup) = &legacy_backup {
+            if !dest.exists() {
+                fs::rename(backup, &dest).map_err(|rollback| {
+                    io::Error::other(format!(
+                        "{error}; migration rollback failed: {rollback}; legacy package: {}",
+                        backup.display()
+                    ))
+                })?;
+            }
+        }
+        return Err(error);
+    }
+    if let Some(backup) = legacy_backup {
+        let launcher = bin_dir.join("multideck-run");
+        if launcher.is_file() {
+            fs::copy(&launcher, backup.parent().unwrap().join("multideck-run"))?;
+            config::atomic_write(
+                &launcher,
+                b"#!/bin/sh\nhere=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd) || exit 1\nexec \"$here/multideck\" \"$@\"\n",
+                0o755,
+            )?;
+        }
+        log::info(&format!(
+            "Preserved legacy Python package at {}",
+            backup.display()
+        ));
+    }
     // fs::copy keeps the source permissions, but a target/debug binary could
     // in principle be non-executable; make it explicit.
     fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
@@ -734,6 +773,31 @@ mod tests {
                 .len()
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deploy_binary_migrates_python_package_without_losing_files() {
+        let dir = temp_dir("deploy-python");
+        fs::create_dir_all(dir.join("multideck")).unwrap();
+        fs::write(dir.join("multideck/__main__.py"), "legacy source").unwrap();
+        fs::write(dir.join("multideck-run"), "legacy launcher").unwrap();
+        let dest = deploy_binary(&dir).unwrap();
+        assert!(dest.is_file());
+        let backup = dir.join(format!("python-migration-{}", std::process::id()));
+        assert_eq!(
+            fs::read_to_string(backup.join("multideck/__main__.py")).unwrap(),
+            "legacy source"
+        );
+        deploy_binary(&dir).unwrap();
+        assert!(backup.join("multideck/__main__.py").is_file());
+        assert_eq!(
+            fs::read_to_string(backup.join("multideck-run")).unwrap(),
+            "legacy launcher"
+        );
+        assert!(fs::read_to_string(dir.join("multideck-run"))
+            .unwrap()
+            .contains("exec \"$here/multideck\""));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
