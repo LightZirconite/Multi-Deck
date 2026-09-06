@@ -9,3 +9,6 @@ dist/
 # Python (linux/)
 __pycache__/
 *.pyc
+
+# Rust build artifacts
+/linux-rs/target/

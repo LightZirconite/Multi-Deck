@@ -40,6 +40,9 @@ DBUS_XML = f"""
     <method name="GetX11CorrectionList">
       <arg name="processes" type="as" direction="out"/>
     </method>
+    <method name="GetCorrectionConfig">
+      <arg name="json" type="s" direction="out"/>
+    </method>
     <method name="GetEnabled">
       <arg name="enabled" type="b" direction="out"/>
     </method>
@@ -189,6 +192,9 @@ class Daemon:
                 invocation.return_value(GLib.Variant("(s)", (self._output_info(),)))
             elif method == "GetX11CorrectionList":
                 invocation.return_value(GLib.Variant("(as)", (self._x11_list(),)))
+            elif method == "GetCorrectionConfig":
+                invocation.return_value(
+                    GLib.Variant("(s)", (self._correction_config(),)))
             elif method == "GetEnabled":
                 enabled = self.active and self.config.get("enabled", True)
                 invocation.return_value(GLib.Variant("(b)", (bool(enabled),)))
@@ -257,6 +263,36 @@ class Daemon:
         excluded = {p.lower() for p in ws.get("excludedProcesses", [])}
         return [p for p in ws.get("x11CorrectionProcesses", [])
                 if p.lower() not in excluded]
+
+    def _correction_config(self) -> str:
+        """JSON for the KWin script: which windows it may resize.
+
+        Modes:
+        - "off": windowScaling disabled — the script resizes nothing.
+        - "x11": compositor scaling is in effect (scaling.mode set), so
+          native Wayland windows are already correct and only the opt-in
+          X11 list may be touched.
+        - "all": no compositor scaling — the Windows approach: every real
+          app window is resized by the transition factor (measure, don't
+          assume), except the excludedProcesses veto. This mode never
+          changes output scales, so nothing KWin/XWayland-related can
+          break the desktop itself.
+        """
+        ws = self.config.get("windowScaling", {})
+        scaling = self.config.get("scaling", {})
+        excluded = sorted({p.lower() for p in ws.get("excludedProcesses", [])})
+        if not ws.get("enabled", True):
+            mode = "off"
+        elif scaling.get("mode", "off") != "off" and scaling.get(
+                "applyPerOutputScale", True):
+            mode = "x11"
+        else:
+            mode = "all"
+        return json.dumps({
+            "mode": mode,
+            "excluded": excluded,
+            "x11List": self._x11_list(),
+        })
 
     # ------------------------------------------------------- polling loop
 

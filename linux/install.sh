@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Multi-Deck installer (Linux/KDE). No root, no network.
-# Thin wrapper: the deploy logic lives in multideck/install.py so that
-# `python3 -m multideck --install` and this script do exactly the same thing.
+# Compatibility entrypoint: Linux now installs the native Rust executable.
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHONPATH="$here" exec python3 -m multideck --install "$@"
+project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ $# -gt 0 ]]; then
+    printf 'Build with ../build-linux.sh, then use ../dist/multideck install. This wrapper takes no arguments.\n' >&2
+    exit 2
+fi
+"$project_root/build-linux.sh"
+exec "$project_root/dist/multideck" install

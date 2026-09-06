@@ -1,15 +1,16 @@
 // Multi-Deck KWin companion script — geometry correction for legacy X11
 // (XWayland) windows moving between outputs of different pixel density.
 //
-// Scope, deliberately narrow: native Wayland windows keep their logical size
-// when crossing outputs, so once per-output scales are right their physical
-// size is already correct — resizing them here would double-correct. X11
-// windows under "scaled by the system" are handled by the compositor. Only
-// X11 apps that "apply scaling themselves" need help, and KWin scripts have
-// no reliable is-X11 flag, so correction is strictly opt-in: the window's
-// resourceClass / desktopFileName must appear in the daemon's
-// GetX11CorrectionList() (config key windowScaling.x11CorrectionProcesses,
-// with windowScaling.excludedProcesses as an always-winning veto).
+// Scope: what the script may resize depends on the daemon's correction
+// mode (GetCorrectionConfig):
+// - "all" (scaling.mode off, the Windows approach): every real app window
+//   is resized by the transition factor — measure, don't assume — except
+//   the excludedProcesses veto. Output scales are never touched, so the
+//   desktop itself cannot break.
+// - "x11" (compositor scaling in effect): native Wayland windows are
+//   already correct — resizing them would double-correct. Only the opt-in
+//   X11 list is touched (windowScaling.x11CorrectionProcesses).
+// - "off": the script resizes nothing and only reports transitions.
 //
 // Correction mechanics are ported from WindowScaler.cs: measure, don't
 // assume. desired factor comes from the daemon, observed factor from the
@@ -40,10 +41,11 @@ var EPSILON = 0.01;
 // Re-entrancy guard after we set frameGeometry ourselves.
 var SUPPRESS_MS = 300;
 
-var x11List = [];            // lowercase app ids the daemon allows us to touch
+var x11List = [];            // mode "x11": lowercase app ids we may touch
+var excludedList = [];       // hard veto, lowercase app ids — always wins
+var correctionMode = "off";  // "all" | "x11" | "off", from the daemon
 var daemonAnnounced = false; // "daemon reachable" printed at most once
 var waitingPrinted = false;
-var factorCache = {};        // "from->to" -> desired factor
 var tracked = {};            // window key -> {win, geom, output, suppressUntil, correct}
 var outlineShown = false;
 
@@ -95,20 +97,37 @@ function noteDaemonAbsent(err) {
     }
 }
 
-function refreshList() {
-    daemonCall("GetX11CorrectionList", [], function (list) {
-        if (list === undefined || list === null) {
+var configFetched = false;   // retry path when the daemon was absent
+
+function refreshList(done) {
+    daemonCall("GetCorrectionConfig", [], function (reply) {
+        if (reply === undefined || reply === null) {
             noteDaemonAbsent("empty reply");
             return;
         }
-        x11List = [];
-        for (var i = 0; i < list.length; i++)
-            x11List.push(String(list[i]).toLowerCase());
-        factorCache = {}; // the list (or the topology behind it) may differ
-        // Existing windows may join or leave the opt-in list.
+        var info;
+        try {
+            info = JSON.parse(String(reply));
+        } catch (e) {
+            print("multideck: bad correction config: " + e);
+            return;
+        }
+        configFetched = true;
+        if (info.options) {
+            cfg.showDragPreview = info.options.showDragPreview !== false;
+            cfg.minWindowSize = Math.max(1, Number(info.options.minWindowSize) || 120);
+            cfg.settleDelayMs = Math.max(0, Number(info.options.settleDelayMs) || 0);
+        }
+        correctionMode = String(info.mode || "off");
+        x11List = (info.x11List || []).map(function (s) { return String(s).toLowerCase(); });
+        excludedList = (info.excluded || []).map(function (s) { return String(s).toLowerCase(); });
+        // Existing windows may join or leave the corrected set.
         for (var k in tracked)
             tracked[k].correct = isWatched(tracked[k].win);
-        print("multideck: X11 correction list = [" + x11List.join(", ") + "]");
+        print("multideck: correction mode = " + correctionMode +
+              ", x11 list = [" + x11List.join(", ") + "]" +
+              ", excluded = [" + excludedList.join(", ") + "]");
+        if (done) done();
     });
 }
 
@@ -136,6 +155,10 @@ function isSpecial(win) {
 
 function isMaximized(win) {
     try {
+        // KWin 6 exposes a bitmask: 1 = vertical, 2 = horizontal, 3 = both.
+        // Preserve partially maximized geometry as well as full maximization.
+        if (win.maximizeMode !== undefined)
+            return Number(win.maximizeMode) !== 0;
         if (win.maximized !== undefined)
             return !!win.maximized;
         if (win.maximizedHorizontally !== undefined ||
@@ -163,9 +186,19 @@ function vetoed(win) {
 function isWatched(win) {
     var rc = String(win.resourceClass || "").toLowerCase();
     var df = String(win.desktopFileName || "").toLowerCase();
-    for (var i = 0; i < x11List.length; i++) {
-        if (rc === x11List[i] || df === x11List[i])
-            return true;
+    var i;
+    // The veto always wins, in every mode.
+    for (i = 0; i < excludedList.length; i++) {
+        if (rc === excludedList[i] || df === excludedList[i])
+            return false;
+    }
+    if (correctionMode === "all")
+        return true;
+    if (correctionMode === "x11") {
+        for (i = 0; i < x11List.length; i++) {
+            if (rc === x11List[i] || df === x11List[i])
+                return true;
+        }
     }
     return false;
 }
@@ -206,24 +239,24 @@ function fittedRect(geom, factor, area) {
 // -------------------------------------------------------------- correction
 
 function desiredFactor(from, to, callback) {
-    var cacheKey = from + "->" + to;
-    if (factorCache[cacheKey] !== undefined) {
-        callback(factorCache[cacheKey]);
-        return;
-    }
+    // Query each transition: this script does not subscribe to daemon
+    // changes, so cached factors would survive pause/config changes.
     daemonCall("GetTransitionFactor", [from, to], function (factor) {
         factor = Number(factor);
         if (!isFinite(factor) || factor <= 0)
             factor = 1.0;
-        factorCache[cacheKey] = factor;
         callback(factor);
     });
 }
 
 function applyCorrection(win, from, to, desired) {
     var st = tracked[key(win)];
-    if (!st || vetoed(win))
+    if (!st || st.output !== from || String(win.output ? win.output.name : "") !== to)
+        return; // Reply belongs to an earlier move or a closed window.
+    if (!st.correct || vetoed(win)) {
+        onTransitionStateOnly(win, from);
         return;
+    }
     var after = clone(win.frameGeometry);
     var before = st.geom;
     var observed = (before.width > 0) ? after.width / before.width : 1.0;
@@ -282,12 +315,14 @@ function onMoveResizeFinished(win) {
     if (!st)
         return;
     var from = st.output;
-    // The drag is over: geometry is settled, no artificial settle needed.
-    fireTransition(win, from, String(win.output ? win.output.name : ""));
-    if (st.correct)
-        onTransition(win, from);
-    else
-        onTransitionStateOnly(win, from);
+    // Fetch current eligibility before correcting: pause and config edits
+    // must take effect even when the display pair has already been visited.
+    refreshList(function () {
+        if (!tracked[key(win)] || tracked[key(win)].output !== from) return;
+        fireTransition(win, from, String(win.output ? win.output.name : ""));
+        if (tracked[key(win)].correct) onTransition(win, from);
+        else onTransitionStateOnly(win, from);
+    });
 }
 
 function onTransitionStateOnly(win, from) {
@@ -301,19 +336,20 @@ function onTransitionStateOnly(win, from) {
 // Programmatic moves (no drag) fire outputChanged; give the compositor a
 // settle delay when a timer exists, correct immediately otherwise.
 function onOutputChanged(win) {
+    if (win.move || win.resize) return; // Keep the drag's original rectangle until release.
     var st = tracked[key(win)];
     if (!st)
         return;
     var from = st.output;
-    var act = function () {
-        if (!tracked[key(win)])
+    var act = function () { refreshList(function () {
+        if (!tracked[key(win)] || win.move || win.resize || tracked[key(win)].output !== from)
             return;
         fireTransition(win, from, String(win.output ? win.output.name : ""));
         if (tracked[key(win)].correct)
             onTransition(win, from);
         else
             onTransitionStateOnly(win, from);
-    };
+    }); };
     if (hasSetTimeout)
         setTimeout(act, cfg.settleDelayMs);
     else
@@ -354,7 +390,7 @@ function updatePreview(win) {
     if (isSpecial(win) || win.fullScreen || isMaximized(win))
         return;
     var target = landingOutput(win);
-    var from = String(win.output ? win.output.name : "");
+    var from = st.output;
     var to = String(target ? target.name : "");
     if (!from || !to || from === to) {
         hidePreview();
@@ -429,7 +465,7 @@ function track(win) {
 }
 
 function onWindowAdded(win) {
-    if (x11List.length === 0)
+    if (!configFetched)
         refreshList(); // also the retry path when the daemon was absent
     track(win);
 }
@@ -459,7 +495,6 @@ function init() {
     // Topology changes are a good moment to retry a missing daemon and to
     // drop cached factors that no longer match the world.
     var onTopology = function () {
-        factorCache = {};
         refreshList();
     };
     connectIf(workspace, "outputAdded", onTopology);

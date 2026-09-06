@@ -137,12 +137,14 @@ class ZoomController:
 
     @staticmethod
     def steps_for_ratio(ladder: list[float], ratio: float) -> int:
-        """Destination ratio -> ladder steps. The ladders step down, and a
-        denser destination (ratio > 1) needs content *smaller*, so the zoom
-        target is the reciprocal."""
+        """Destination ratio -> ladder steps. Port of the Windows semantics:
+        the target is the display's RelativeScale itself — a lower-density
+        destination (ratio < 1) shows content physically larger, so it gets
+        zoomed *out* to the closest ladder stop. Ratios above 1.0 land on
+        the reset stop: a step-down ladder cannot zoom in, by design."""
         if ratio <= 0 or ratio != ratio:
             return 0
-        return ZoomController.closest_ladder_index(ladder, 1.0 / ratio)
+        return ZoomController.closest_ladder_index(ladder, ratio)
 
     # ---------------------------------------------------------- D-Bus entry
 
@@ -203,7 +205,7 @@ class ZoomController:
             )
             return
 
-        reached = ladder[steps] if steps < len(ladder) else 1.0 / ratio
+        reached = ladder[steps] if steps < len(ladder) else ratio
         log.info(
             f"Zoom '{window_class}' on {to_output}: ratio={ratio:.3f}, "
             f"ladder match={reached:.3f} ({steps} step(s) after reset)."

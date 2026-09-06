@@ -248,3 +248,41 @@ Testing pitfalls (Linux side):
   a real `--apply` (or anything else that reconfigures displays) on the
   user's session without an explicit request — a wrong layout there is
   immediately visible and disruptive.
+
+
+## Native Linux implementation (linux-rs/)
+
+The production Linux entrypoint is now Rust (`linux-rs/`), built by
+`./build-linux.sh` into `dist/multideck`. Read `linux-rs/README.md` and
+`linux-rs/VALIDATION.md` before changing the Linux port. Python sources remain
+legacy reference/local work; do not maintain two production implementations.
+The shared canonical KWin script remains in `linux/kwin-script/` and is embedded
+with `include_str!`, so rebuild after any script change.
+
+The Linux constraints above still apply. Specific current behavior:
+
+- Default `scaling.mode=off` permits geometry correction for normal app windows;
+  compositor scaling restricts correction to the X11 opt-in list. Exclusions
+  always win. Pause is included in `GetCorrectionConfig`.
+- KWin script callbacks query current configuration/factors for each transition;
+  do not cache enabled-dependent ratios indefinitely. `outputChanged` during
+  an interactive move must leave the original baseline untouched until release.
+- Before a display mutation, hold `state.lock` and successfully save scales
+  **and positions**. Do not swallow persistence/restore errors or purge after
+  partial restoration. Keep legacy `originalScales` state readable.
+- Never write to an executing binary's inode; stage and rename on installation.
+- Captured child processes drain stdout/stderr concurrently and have deadlines.
+- Invalid config reloads retain the previous settings; unreadable restore points
+  block mutations. Read-only commands must not quarantine the user's files.
+- Zoom aborts if modifier state is unobservable. Tests must never send input.
+- `./linux-rs/check.sh` runs Rust format/Clippy/tests and Node KWin round-trip
+  tests with isolated XDG paths; integration tests use fake commands and a
+  private D-Bus bus. Real apply/restore still requires explicit authorization.
+
+- KWin 6 exposes maximization via `maximizeMode` (vertical/horizontal bits).
+  Check that before legacy properties; preserve partial maximization too.
+- Output restoration must verify the resulting compositor state, not just a
+  subprocess exit code. Read the restore snapshot while holding `state.lock`.
+- Logical output changes can occur without EDID hotplug; the Rust daemon
+  probes KScreen every five seconds. Installation unloads the previous script
+  before reconfigure so updates take effect without restarting KWin.
