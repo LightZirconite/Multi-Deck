@@ -48,6 +48,13 @@ memory for the virtual display. Each step waits for a new frame and mode.
 | --- | --- | --- | --- |
 | Floating | 800 × 600 | 600 × 450 | 800 × 600 |
 | Maximized | 1440 × 960, mode 3 | 1440 × 960, mode 3 | 1440 × 960, mode 3 |
+| Fit only after hot reload | 800 × 600 | 800 × 600 at x=1440 | 800 × 600 at x=640 |
+
+The fit-only test deliberately places part of the window across the shared
+edge at x=1440 in each direction. The virtual desktops use the same output
+size. Node tests also exercise unequal work areas, oversize windows, a
+late client resize and manual resizing between moves. Rust tests check
+that disabling zoom prevents both reset and step commands.
 
 ## Physical desktop acceptance
 

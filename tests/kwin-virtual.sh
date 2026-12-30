@@ -89,7 +89,8 @@ workspace.windowAdded.connect(function (win) {
     if (!win.normalWindow) return;
     function report() {
         var g = win.frameGeometry;
-        print("md-frame " + win.output.name + " " + g.width + "x" + g.height + " mode=" + win.maximizeMode);
+        print("md-frame " + win.output.name + " " + g.width + "x" + g.height + " mode=" + win.maximizeMode +
+              " pos=" + g.x + "," + g.y);
     }
     win.frameGeometryChanged.connect(report);
     win.maximizedChanged.connect(report);
@@ -118,4 +119,16 @@ step return 'w.frameGeometry={x:100,y:100,width:w.width,height:w.height};' 'Virt
 step maximize 'w.setMaximize(true,true);' 'Virtual-0 1440x960 mode=3'
 step max_outbound 'workspace.slotWindowToNextScreen();' 'Virtual-1 1440x960 mode=3'
 step max_return 'workspace.slotWindowToNextScreen();' 'Virtual-0 1440x960 mode=3'
+
+# Switch policies without restarting the agent, keeping the same density
+# difference. Drop the frame across the shared edge and check both bounds.
+sed -i 's/"zoom":/"windowScaling": {"fitOnly": true}, "zoom":/' "$XDG_CONFIG_HOME/Multi-Deck/config.json"
+fit_ready() {
+    qdbus6 org.multideck.Agent /org/multideck/Agent org.multideck.Agent1.GetWindowCorrection \
+        Virtual-0 Virtual-1 konsole org.kde.konsole | grep -q '"fitOnly":true'
+}
+await_result fit_ready
+step unmaximize 'w.setMaximize(false,false);' 'Virtual-0 800x600 mode=0'
+step fit_outbound 'w.frameGeometry={x:1400,y:100,width:w.width,height:w.height};' 'Virtual-1 800x600 mode=0 pos=1440,100'
+step fit_return 'w.frameGeometry={x:700,y:100,width:w.width,height:w.height};' 'Virtual-0 800x600 mode=0 pos=640,100'
 SESSION

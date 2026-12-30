@@ -154,24 +154,25 @@ fn config_enabled(config: &Value) -> bool {
         .unwrap_or(true)
 }
 
-/// A neutral factor tells the script to leave the frame alone.
-fn transition_factor(shared: &Shared, from_output: &str, to_output: &str) -> f64 {
-    if !shared.active || !config_enabled(&shared.config) {
-        return 1.0;
+// A factor of 1 can mean either "fit without density scaling" or "leave
+// this window alone". Only the former permits changing its position.
+fn window_geometry(shared: &Shared, from: &str, to: &str) -> (f64, bool) {
+    if !shared.active || !config_enabled(&shared.config) || from == to {
+        return (1.0, false);
     }
-    if from_output == to_output {
-        return 1.0;
-    }
-    let (Some(a), Some(b)) = (
-        shared.engine.find(from_output),
-        shared.engine.find(to_output),
-    ) else {
-        return 1.0;
+    let engine = &shared.engine;
+    let (Some(a), Some(b)) = (engine.find(from), engine.find(to)) else {
+        return (1.0, false);
     };
-    if !shared.engine.needs_correction(a, b) {
-        return 1.0;
+    if shared.config["windowScaling"]["fitOnly"] == true {
+        let eligible = a.enabled() && b.enabled() && engine.is_managed(a) && engine.is_managed(b);
+        return (1.0, eligible);
     }
-    shared.engine.transition_factor(a, b)
+    if engine.needs_correction(a, b) {
+        (engine.transition_factor(a, b), false)
+    } else {
+        (1.0, false)
+    }
 }
 
 /// Snapshot for D-Bus diagnostics.
@@ -277,7 +278,7 @@ struct AgentIface {
 impl AgentIface {
     async fn get_transition_factor(&self, from_output: &str, to_output: &str) -> f64 {
         let shared = self.shared.lock().unwrap();
-        transition_factor(&shared, from_output, to_output)
+        window_geometry(&shared, from_output, to_output).0
     }
 
     // One snapshot per move. A separate config fetch followed by a factor
@@ -291,13 +292,14 @@ impl AgentIface {
     ) -> String {
         let shared = self.shared.lock().unwrap();
         let ws = &shared.config["windowScaling"];
-        let factor = if may_resize(&shared.config, window_class, desktop_file) {
-            transition_factor(&shared, from_output, to_output)
+        let (factor, fit_only) = if may_resize(&shared.config, window_class, desktop_file) {
+            window_geometry(&shared, from_output, to_output)
         } else {
-            1.0
+            (1.0, false)
         };
         json!({
             "factor": factor,
+            "fitOnly": fit_only,
             "minWindowSize": ws["minWindowSize"],
             "showDragPreview": ws["showDragPreview"],
             "settleDelayMs": ws["settleDelayMs"]

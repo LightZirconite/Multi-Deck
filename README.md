@@ -81,12 +81,35 @@ automatically. Invalid edits leave the last valid settings active.
 | `scaling.mode` = `watch` | Also re-evaluate after topology and configuration changes. |
 | `scaling.applyPerOutputScale` = `false` | Disable automatic changes to output scales. |
 | `referenceMonitor` | Choose a reference panel. The fallback is the lowest-density enabled display. |
+| `windowScaling.fitOnly` | Keep the current window size and fit it inside the destination work area. Defaults to `false` for density correction. |
 | `windowScaling.excludedProcesses` | Exclude app IDs from geometry correction. This overrides the allow-list. |
 | `windowScaling.x11CorrectionProcesses` | Allow extra geometry correction for selected apps when output scaling is active. |
+| `zoom.enabled` = `false` | Preserve manual zoom on every display. No reset or zoom shortcuts are sent. |
 | `zoom.evenWhenScaled` | Opt into extra zoom while output scaling is active. Normally suppressed. |
 
+### Keep content readable on a more distant display
+
+Merge the following settings into the existing configuration to keep
+application zoom under manual control and avoid routine window resizing.
+
+```json
+{
+  "windowScaling": { "enabled": true, "fitOnly": true },
+  "zoom": { "enabled": false }
+}
+```
+
+In this mode, a floating window that straddles the boundary moves just
+enough to fit. Only dimensions larger than the available space shrink.
+Multi-Deck remembers the original size for the return trip unless the
+window is resized manually or managed by KWin. Turning off zoom leaves
+each application's current zoom level in place.
+
+### Match physical density
+
 To keep the denser desktop at native size while shrinking supported content
-on the coarser one, leave output scaling off and choose the denser reference.
+on the coarser one, leave output scaling and `fitOnly` off, enable zoom
+and choose the denser reference.
 Geometry correction by itself does not change font sizes or Plasma controls.
 
 Automatic output scaling refuses targets below 100% to avoid XWayland

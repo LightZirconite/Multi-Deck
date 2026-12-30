@@ -790,6 +790,21 @@ mod tests {
     }
 
     #[test]
+    fn manual_zoom_never_plans_a_reset_or_steps_on_either_display() {
+        let mut cfg = crate::config::default_config();
+        cfg["windowScaling"]["fitOnly"] = json!(true);
+        cfg["zoom"]["enabled"] = json!(false);
+        for class in ["Chatgpt", "code", "chromium"] {
+            for ratio in [0.75, 1.0] {
+                assert_eq!(
+                    abort_of(decide(true, true, &cfg, class, Some(ratio), false)),
+                    Abort::ZoomDisabled
+                );
+            }
+        }
+    }
+
+    #[test]
     fn happy_path_builds_plan() {
         let cfg = test_config();
         let plan = plan_of(decide(true, true, &cfg, "Spotify", Some(0.75), false));

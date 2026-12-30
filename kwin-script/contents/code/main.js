@@ -96,6 +96,11 @@ function managedFrame(st) {
     // Some clients fill the work area before reporting any state flags.
     // Compare edges in the destination's coordinate system. A wide window
     // above a vertically offset monitor is not necessarily snapped to it.
+    // A shifted floating frame can be just a few pixels off the monitor.
+    // Proximity alone must not veto the placement that brings it back.
+    if (g.x < area.x || g.y < area.y || g.x + g.width > area.x + area.width ||
+        g.y + g.height > area.y + area.height)
+        return false;
     var left = Math.abs(g.x - area.x);
     var top = Math.abs(g.y - area.y);
     var right = Math.abs(g.x + g.width - area.x - area.width);
@@ -115,34 +120,59 @@ function atSnapEdge(output) {
     return p.y < g.y + 1 || p.x < g.x + 1 || p.x >= g.x + g.width - 1;
 }
 
-// Measure both axes against the floating source frame. A client may have
-// already handled part or all of the change in density before our reply.
-function correctedRect(before, after, policy, output, preview) {
+function containedRect(g, area) {
+    return {
+        x: Math.max(area.x, Math.min(g.x, area.x + area.width - g.width)),
+        y: Math.max(area.y, Math.min(g.y, area.y + area.height - g.height)),
+        width: g.width, height: g.height
+    };
+}
+
+function sameSize(a, b) {
+    return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+}
+
+// Keep the unconstrained size only for a window we actually had to shrink.
+// A manual resize, tiling or a different client size invalidates it.
+function preferredSize(st, frame) {
+    return st.fit && sameSize(st.fit.applied, frame) ? st.fit.original : null;
+}
+
+function correctedRect(before, after, policy, output, preferred) {
     if (!policy || !(policy.factor > 0) || !isFinite(policy.factor) ||
-        Math.abs(policy.factor - 1) <= EPSILON)
+        (!policy.fitOnly && Math.abs(policy.factor - 1) <= EPSILON))
         return null;
     var min = Math.max(1, Number(policy.minWindowSize) || 120);
     if (before.width < min || before.height < min || after.width < min || after.height < min)
         return null;
-    var fx = policy.factor / (after.width / before.width);
-    var fy = policy.factor / (after.height / before.height);
-    if (!preview && Math.abs(fx - 1) <= EPSILON && Math.abs(fy - 1) <= EPSILON)
-        return null;
     var area = workArea(output);
     if (!area || !(area.width > 0 && area.height > 0))
         return null;
-    var w = after.width * fx;
-    var h = after.height * fy;
-    var fit = Math.min(1, area.width / w, area.height / h);
-    w *= fit;
-    h *= fit;
-    var x = after.x + (after.width - w) / 2;
-    var y = after.y + (after.height - h) / 2;
-    return {
-        x: Math.max(area.x, Math.min(x, area.x + area.width - w)),
-        y: Math.max(area.y, Math.min(y, area.y + area.height - h)),
+
+    var w, h;
+    if (policy.fitOnly) {
+        // Keep the drop position and each dimension independently. Restoring
+        // a previously capped size is the only reason to grow a window.
+        var size = preferred || after;
+        w = Math.min(size.width, area.width);
+        h = Math.min(size.height, area.height);
+    } else {
+        // The client may have handled part or all of the density change.
+        // Even a correctly sized frame may still straddle the two outputs.
+        var fx = policy.factor / (after.width / before.width);
+        var fy = policy.factor / (after.height / before.height);
+        var matched = Math.abs(fx - 1) <= EPSILON && Math.abs(fy - 1) <= EPSILON;
+        w = matched ? after.width : after.width * fx;
+        h = matched ? after.height : after.height * fy;
+        var fit = Math.min(1, area.width / w, area.height / h);
+        w *= fit;
+        h *= fit;
+    }
+    return containedRect({
+        x: after.x + (policy.fitOnly ? 0 : (after.width - w) / 2),
+        y: after.y + (policy.fitOnly ? 0 : (after.height - h) / 2),
         width: w, height: h
-    };
+    }, area);
 }
 
 function hidePreview(st) {
@@ -193,7 +223,7 @@ function updatePreview(st) {
             updatePreview(st);
         });
     } else if (st.preview.policy) {
-        var rect = correctedRect(drag.before, win.frameGeometry, st.preview.policy, target, true);
+        var rect = correctedRect(drag.before, win.frameGeometry, st.preview.policy, target, drag.preferred);
         if (rect) {
             workspace.showOutline(rect);
             outlineOwner = st;
@@ -215,9 +245,17 @@ function finishTransition(st, move, policy) {
     st.geom = clone(win.frameGeometry);
     if (isSpecial(win) || win.minimized || win.resizeable === false || managedFrame(st))
         return;
-    var rect = correctedRect(move.before, st.geom, policy, win.output);
+    var rect = correctedRect(move.before, st.geom, policy, win.output, move.preferred);
     if (!rect)
         return;
+    var original = move.preferred || st.geom;
+    st.fit = policy.fitOnly && !sameSize(original, rect)
+        ? { original: original, applied: rect } : null;
+    if (rect.x === st.geom.x && rect.y === st.geom.y && sameSize(rect, st.geom))
+        return;
+    // Some applications acknowledge a different size (minimums, grid steps).
+    // Only the first out-of-bounds commit can request a position adjustment.
+    st.adjustUntil = Date.now() + 700;
     // A Wayland client commits asynchronously. Remember the intended frame
     // until a same-output frameGeometryChanged supplies the actual result.
     st.geom = clone(rect);
@@ -237,6 +275,10 @@ function transition(st, drag) {
     st.pending = null;
     st.output = to;
     var before = drag ? drag.before : st.geom;
+    var preferred = drag ? drag.preferred : preferredSize(st, before);
+    st.adjustUntil = 0;
+    if (from !== to)
+        st.fit = null;
     st.geom = clone(win.frameGeometry);
     if (!from || from === to || isSpecial(win))
         return;
@@ -252,7 +294,8 @@ function transition(st, drag) {
     // If an earlier programmatic move hasn't been applied yet, its source
     // frame is still the baseline. A quick return requires no correction.
     var move = { from: earlier ? earlier.from : from, to: to,
-                 before: earlier ? earlier.before : (before || st.geom) };
+                 before: earlier ? earlier.before : (before || st.geom),
+                 preferred: earlier ? earlier.preferred : preferred };
     if (move.from === to)
         return;
     st.pending = move;
@@ -273,7 +316,11 @@ function transition(st, drag) {
 
 function beginDrag(st) {
     var win = st.win;
+    st.adjustUntil = 0;
+    if (win.resize)
+        st.fit = null;
     st.drag = {
+        preferred: preferredSize(st, win.frameGeometry),
         earlier: st.pending,
         from: outputName(win.output),
         resize: !!win.resize,
@@ -295,10 +342,24 @@ function frameChanged(st) {
         // A new frame can precede outputChanged. Its center must still be on
         // the source before it can replace the source dimensions.
         st.geom = clone(win.frameGeometry);
+        if (st.adjustUntil > Date.now() && !managedFrame(st) && !win.minimized && !isSpecial(win)) {
+            var area = workArea(win.output);
+            var g = st.geom;
+            if (g.width <= area.width && g.height <= area.height) {
+                var placed = containedRect(g, area);
+                if (placed.x !== g.x || placed.y !== g.y) {
+                    st.adjustUntil = 0;
+                    st.geom = clone(placed);
+                    win.frameGeometry = placed;
+                }
+            }
+        }
     }
 }
 
 function cancelCorrection(st) {
+    st.adjustUntil = 0;
+    st.fit = null;
     st.pending = null;
     hidePreview(st);
 }
@@ -319,7 +380,7 @@ function track(win) {
         return;
     var st = tracked[id] = {
         id: id, win: win, output: outputName(win.output), geom: clone(win.frameGeometry),
-        drag: null, preview: null, pending: null, maximizing: false
+        drag: null, preview: null, pending: null, maximizing: false, fit: null, adjustUntil: 0
     };
     connectIf(win, "interactiveMoveResizeStarted", function () { beginDrag(st); });
     connectIf(win, "interactiveMoveResizeFinished", function () {

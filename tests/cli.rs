@@ -273,6 +273,19 @@ case "$(call GetCorrectionConfig)" in *'"mode":"off"'*) ;; *) exit 11;; esac
 "$1" daemon > "$FIXTURE/second-output"
 case "$(cat "$FIXTURE/second-output")" in *'already running'*) ;; *) exit 12;; esac
 call SetEnabled true
+# Fit-only placement must be distinguishable from a paused or excluded window.
+printf '%s' '{"windowScaling":{"fitOnly":true},"zoom":{"enabled":false},"monitors":{"UNKNOWN#TEST-A":{"scaleOverride":2.0}},"referenceMonitor":"UNKNOWN#TEST-B"}' > "$XDG_CONFIG_HOME/Multi-Deck/config.json"
+for i in $(seq 1 50); do
+    case "$(call GetWindowCorrection TEST-A TEST-B Chatgpt desktop)" in *'"fitOnly":true'*) break;; esac
+    sleep 0.1
+done
+case "$(call GetWindowCorrection TEST-A TEST-B Chatgpt desktop)" in *'"factor":1.0'*'"fitOnly":true'*) ;; *) exit 24;; esac
+case "$(call GetWindowCorrection TEST-B TEST-A code editor)" in *'"fitOnly":true'*) ;; *) exit 25;; esac
+case "$(call GetWindowCorrection TEST-B TEST-A code steam)" in *'"fitOnly":false'*) ;; *) exit 26;; esac
+case "$(call GetWindowCorrection TEST-B missing code editor)" in *'"fitOnly":false'*) ;; *) exit 27;; esac
+call SetEnabled false
+case "$(call GetWindowCorrection TEST-A TEST-B Chatgpt desktop)" in *'"fitOnly":false'*) ;; *) exit 28;; esac
+call SetEnabled true
 printf '%s' '{"enabled":false,"scaling":{"mode":"off"},"zoom":{"enabled":false}}' > "$XDG_CONFIG_HOME/Multi-Deck/config.json"
 reloaded=false
 for i in $(seq 1 70); do

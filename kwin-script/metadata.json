@@ -6,7 +6,7 @@
         "Description[fr]": "Conserve la taille physique des fenêtres libres lors du passage d’un écran à l’autre.",
         "Icon": "preferences-system-windows",
         "Id": "multideck",
-        "Version": "0.2.0",
+        "Version": "0.2.1",
         "License": "MIT"
     },
     "X-Plasma-API": "javascript",

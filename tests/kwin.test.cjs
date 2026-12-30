@@ -21,7 +21,7 @@ function fixture() {
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
         maximizedAboutToChange: signal(), maximizedChanged: signal(), tileChanged: signal() };
     const state = { enabled: true, mode: 'all', deferred: [], delay: false, transitions: [],
-        outlines: [], requests: [], preview: true };
+        outlines: [], requests: [], preview: true, fitOnly: false };
     const workspace = {
         windowList: () => [win], clientArea: (_type, output) => output.area || output.geometry,
         showOutline(rect) { state.outlines.push(rect); }, hideOutline() { state.outlines.push(null); }
@@ -34,9 +34,10 @@ function fixture() {
                 const [from, to, cls, desktop] = args;
                 state.requests.push(args);
                 const allowed = state.enabled && state.mode === 'all' && cls !== 'steam' && desktop !== 'steam';
-                const factor = !allowed || from === to ? 1 : (from === 'A' ? 0.75 : 1 / 0.75);
+                const fitOnly = allowed && from !== to && state.fitOnly;
+                const factor = !allowed || fitOnly || from === to ? 1 : (from === 'A' ? 0.75 : 1 / 0.75);
                 const reply = JSON.stringify({
-                    factor, minWindowSize: 120, showDragPreview: state.preview, settleDelayMs: 150
+                    factor, fitOnly, minWindowSize: 120, showDragPreview: state.preview, settleDelayMs: 150
                 });
                 if (state.delay) state.deferred.push(() => cb(reply)); else cb(reply);
             } else if (method === 'WindowTransitioned') { state.transitions.push(args); cb(); }
@@ -388,4 +389,103 @@ test('fixed size, minimized and non-application windows are never resized', () =
         drag(b);
         assert.equal(win.frameGeometry.width, 800);
     }
+});
+
+function fitFixture() {
+    const f = fixture();
+    f.state.fitOnly = true;
+    f.a.geometry = { x: 1920, y: 0, width: 2560, height: 1440 };
+    f.a.area = { ...f.a.geometry, height: 1392 };
+    f.b.geometry = { x: 0, y: 0, width: 1920, height: 1080 };
+    f.win.resourceClass = 'Chatgpt';
+    f.frame({ x: 2100, y: 50, width: 1200, height: 900 });
+    f.drop = (output, rect) => {
+        f.start();
+        f.cross(output);
+        f.frame(rect);
+        f.finish();
+    };
+    return f;
+}
+
+test('fit only leaves fitting windows unchanged in both directions', () => {
+    const { win, a, b, drop } = fitFixture();
+    for (let i = 0; i < 3; i++) {
+        drop(b, { x: 200, y: 50 });
+        assert.deepEqual({ ...win.frameGeometry }, { x: 200, y: 50, width: 1200, height: 900 });
+        drop(a, { x: 2000, y: 120 });
+        assert.deepEqual({ ...win.frameGeometry }, { x: 2000, y: 120, width: 1200, height: 900 });
+    }
+});
+
+test('fit only moves an overflowing window the minimum distance, including near-full frames', () => {
+    const { win, a, b, drop, frame } = fitFixture();
+    drop(b, { x: 766, y: 50 });
+    assert.deepEqual({ ...win.frameGeometry }, { x: 720, y: 50, width: 1200, height: 900 });
+    drop(a, { x: 1880, y: 30 });
+    assert.equal(win.frameGeometry.x, 1920);
+    frame({ x: 2100, y: 150, width: 1920, height: 1080 });
+    drop(b, { x: 24, y: 0 });
+    assert.deepEqual({ ...win.frameGeometry }, b.geometry);
+});
+
+test('fit only caps each dimension separately and restores the original on return', () => {
+    const { win, a, b, drop, frame } = fitFixture();
+    for (const [width, height] of [[2475, 1373], [2200, 700], [1200, 1200]]) {
+        frame({ x: 1930, y: 5, width, height });
+        drop(b, { x: 100, y: 20 });
+        assert.equal(win.frameGeometry.width, Math.min(1920, width));
+        assert.equal(win.frameGeometry.height, Math.min(1080, height));
+        assert.ok(win.frameGeometry.x + win.frameGeometry.width <= 1920);
+        assert.ok(win.frameGeometry.y + win.frameGeometry.height <= 1080);
+        drop(a, { x: 2100, y: 75 });
+        assert.equal(win.frameGeometry.width, width);
+        assert.equal(win.frameGeometry.height, height);
+        assert.ok(win.frameGeometry.x >= 1920);
+        assert.ok(win.frameGeometry.y + height <= a.area.height);
+    }
+});
+
+test('fit only forgets the old size after a deliberate resize', () => {
+    const { win, a, b, drop, frame, finish } = fitFixture();
+    frame({ width: 2300 });
+    drop(b, { x: -40 });
+    assert.equal(win.frameGeometry.width, 1920);
+    win.resize = true;
+    win.interactiveMoveResizeStarted();
+    frame({ width: 1100, height: 800 });
+    finish();
+    drop(a, { x: 2200 });
+    assert.equal(win.frameGeometry.width, 1100);
+    assert.equal(win.frameGeometry.height, 800);
+});
+
+test('fit only respects pause, exclusions, top-edge maximization and tiles', () => {
+    for (const kind of ['pause', 'excluded', 'top', 'tile', 'maximized']) {
+        const { win, state, b, drop, workspace } = fitFixture();
+        if (kind === 'pause') state.enabled = false;
+        if (kind === 'excluded') win.resourceClass = 'steam';
+        if (kind === 'top') workspace.cursorPos = { x: 1400, y: 0 };
+        if (kind === 'tile') win.tile = {};
+        if (kind === 'maximized') win.maximizeMode = 3;
+        drop(b, { x: 900, y: 0 });
+        assert.equal(win.frameGeometry.x, 900, kind);
+    }
+});
+
+test('client size constraints arriving after a fit trigger one position adjustment', () => {
+    const { win, b, drop, frame } = fitFixture();
+    drop(b, { x: 780, y: 200 });
+    assert.equal(win.frameGeometry.x, 720);
+    frame({ width: 1270, height: 950 });
+    assert.deepEqual({ ...win.frameGeometry }, { x: 650, y: 130, width: 1270, height: 950 });
+    frame({ x: 700 });
+    assert.equal(win.frameGeometry.x, 700);
+});
+
+test('density mode contains an already scaled window instead of skipping placement', () => {
+    const { win, state, b, drop } = fitFixture();
+    state.fitOnly = false;
+    drop(b, { x: 1080, y: 230, width: 900, height: 675 });
+    assert.deepEqual({ ...win.frameGeometry }, { x: 1020, y: 230, width: 900, height: 675 });
 });

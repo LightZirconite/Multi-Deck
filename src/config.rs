@@ -90,6 +90,9 @@ pub fn default_config() -> Value {
             // Geometry correction for app windows when compositor scaling
             // is off; only the X11 allow-list when scaling is enabled.
             "enabled": true,
+            // Keep the user's size unless the destination work area is smaller.
+            // Independent of application zoom and compositor scaling.
+            "fitOnly": false,
             // Opt-in list of X11 app ids (resourceClass / desktopFileName,
             // lowercase) whose windows the KWin script resizes on output
             // changes. Distinct from excludedProcesses below: that one is a
