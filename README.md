@@ -1,248 +1,119 @@
 # Multi-Deck
 
-**Visual parity between Windows displays of different pixel densities.**
+Keep floating windows close to the same physical size when moving between
+displays of different pixel densities on **KDE Plasma 6 / Wayland**.
 
-If you put a 27" 1440p monitor next to a 27" 1080p monitor, everything on the
-1080p one is 33% bigger. Windows cannot fix this, because **it has no display
-scale factor below 100%**. Multi-Deck corrects what can actually be corrected —
-natively, without resampling anything.
+For example, on two panels of equal physical width, a window measuring
+800 × 600 on a 2560 × 1440 display should measure 600 × 450 on a 1920 × 1080
+display. Multi-Deck calculates that ratio from display data at runtime.
+The default mode keeps the native resolutions, desktop layout and output
+scales unchanged.
 
-[Download](https://github.com/LightZirconite/Multi-Deck/releases/download/v1.0.0/MultiDeck.exe)
+The Rust agent reads EDID and KScreen, watches for changes and provides a
+tray menu. Its embedded [KWin script](kwin-script/contents/code/main.js)
+handles window events. Multi-Deck runs as your desktop user. It needs no
+network connection or system service.
 
----
+## Build and inspect
 
-## The problem, stated precisely
-
-Two displays of the same physical width but different resolutions have different
-pixel densities:
-
-| Display | Resolution | Diagonal | Density |
-| --- | --- | --- | --- |
-| 27" 1440p | 2560 × 1440 | 27" | ≈ 108.9 PPI |
-| 27" 1080p | 1920 × 1080 | 27" | ≈ 81.7 PPI |
-
-To make a UI element look the same physical size on both, the 1080p display
-needs a scale factor of `81.7 / 108.9 = 0.75` — exactly 75%, which is just
-`1080 / 1440`.
-
-Windows will not do that. This is not a UI limitation, it is enforced in the
-composition engine:
-
-- [Microsoft's OEM documentation](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/dpi-related-apis-and-registry-settings):
-  *"All display scale factors in this mode are constrained to be one of these
-  four values: 100%, 125%, 150%, 200%"*, and `LogPixels` is *"limited to the
-  range (100%-500%)"*.
-- Microsoft support, [on this exact scenario](https://learn.microsoft.com/en-us/answers/questions/4136303/1080p-monitor-scale-too-big-at-100-when-running-a):
-  *"Unfortunately, the system limit is only 100%, which is by design."*
-- Measured directly: `DisplayConfigGetDeviceInfo` with the undocumented
-  `GET_DPI_SCALE` request reports `minScaleRel = 0` — no headroom below the
-  recommended value. Writing a lower value through `SET_DPI_SCALE` **returns
-  `ERROR_SUCCESS` and is stored**, but `GetDpiForMonitor` keeps reporting 96 DPI.
-  The value is accepted and then ignored.
-
-The same clamping applies to the mouse pointer: `CursorBaseSize` accepts a value
-below 32, stores it, and `SM_CXCURSOR` still reports 32 with a 32 × 32 bitmap.
-
-So the honest conclusion is: **you cannot shrink the Windows UI itself.** You can
-only make individual applications render smaller — which, unlike a GPU
-downscale, is genuinely sharp because the application rasterises at the final
-size.
-
-## What Multi-Deck does
-
-| Feature | Mechanism | Result |
-| --- | --- | --- |
-| **Window rescaling** | `SetWinEventHook` on move/size events, then `SetWindowPos` | A window dragged to a lower-density display keeps the same *physical* footprint |
-| **Drag preview** | Layered click-through overlay | Outlines where and at what size the window will land, while you are still positioning it |
-| **Application zoom** | Sends the app's own zoom shortcut via `SendInput` | Content re-rendered natively at the corrected size — sharp, not resampled |
-| **Cursor scaling** | `SetSystemCursor` with a scaled cursor set | Pointer keeps the same apparent size across displays |
-| **Taskbar** | `MMTaskbarEnabled`, with backup and restore | Optionally hides the taskbar on secondary displays |
-
-Zoom and geometry are independent: a **maximized** window keeps whatever size the
-display gives it, but its content is still zoomed. That is the common case of a
-maximized chat or browser window moved to the other screen.
-
-The window itself cannot be resized mid-drag — Windows runs a modal move loop
-that reapplies the size captured when the drag began, so any `SetWindowPos`
-issued during a drag is silently overwritten. The overlay exists precisely
-because of that.
-
-The correction ratio is **derived from the panels themselves**: Multi-Deck reads
-each display's EDID from the driver store, extracts its true physical
-dimensions, and computes the density ratio. No monitor model is hard-coded.
-Reinstall Windows, plug in different screens, run the setup wizard again.
-
-### What it deliberately does not do
-
-- The **taskbar**, **Explorer**, **dialog boxes**, **context menus**, the
-  **notification area** and **system title bars** cannot be rendered below 100%.
-  Nothing in user space can change that.
-- Applications with no zoom command of their own are not affected.
-- Fullscreen games follow the resolution, not the DPI.
-- No GPU downscaling (AMD VSR / NVIDIA DSR). It would correct everything, but it
-  resamples the whole desktop and destroys ClearType subpixel rendering. If you
-  want that, enable it in your driver — it is not this tool's job.
-
-## Install
-
-Requires the .NET 8 SDK and the MSVC toolchain (Visual Studio "Desktop
-development with C++") to build. The resulting executable needs neither.
-
-```powershell
-git clone <this-repo>
-cd Multi-Deck
-.\build.ps1 -Install -Run
-```
-
-On first launch a setup wizard detects your displays, shows the computed ratios
-and asks which corrections you want.
-
-## Usage
-
-```
-MultiDeck.exe                 Run the agent (setup wizard on first launch)
-MultiDeck.exe --setup         Re-run the setup wizard
-MultiDeck.exe --install       Register autostart for the current user
-MultiDeck.exe --uninstall     Remove autostart, restore everything it changed
-MultiDeck.exe --uninstall --purge   ... and delete config and logs
-MultiDeck.exe --restore       Restore cursors and taskbar, keep config
-MultiDeck.exe --status        Print detected displays and current settings
-MultiDeck.exe --diagnose      Write a full diagnostics file for a bug report
-```
-
-`--install` copies the executable to `%LOCALAPPDATA%\Multi-Deck\bin` and points
-autostart there, so the build directory can be moved or deleted afterwards.
-
-Note that `MultiDeck.exe` is a GUI-subsystem binary: a shell does **not** block
-on it. Scripts must use `Start-Process -Wait` around `--install`.
-
-Everything else is on the notification-area icon: toggles for each correction,
-autostart, reload configuration, open the log, restore cursors, and exit.
-
-`config.json` is watched, so hand edits apply within about a second — the
-explicit *Reload configuration* menu item is only a fallback.
-
-**Emergency stop:** `Ctrl+Alt+Shift+D` disables every correction and restores the
-system cursors immediately. Configurable via `panicHotkey`.
-
-## Configuration
-
-`%LOCALAPPDATA%\Multi-Deck\config.json` — hand-editable, then *Reload
-configuration from disk* in the tray menu.
-
-```jsonc
-{
-  "referenceMonitor": "IVM669B#SERIAL1234",     // the display everything matches
-  "monitors": {
-    "ACR0DF0#SERIAL5678": {
-      "name": "EK271 G",
-      "manage": true,
-      "scaleOverride": null                     // null = derive from EDID density
-    }
-  },
-  "windowScaling": { "enabled": true, "excludedProcesses": ["steam", "cs2"] },
-  "zoom": { "enabled": true },
-  "cursor": { "enabled": true, "baseSize": 32 },
-  "taskbar": { "hideOnSecondaryDisplays": false },
-  "panicHotkey": "ctrl+alt+shift+d"
-}
-```
-
-Monitor keys are `<EDID hardware id>#<serial>`, which survive reboots, dock
-cycles and display-index reshuffles.
-
-### Zoom profiles
-
-Each profile declares the zoom factors an application can reach by pressing its
-step-down shortcut *n* times after a reset. Multi-Deck picks the entry closest to
-the display's ratio, so one profile works on any hardware combination.
-
-```jsonc
-{
-  "name": "Chromium and Electron",
-  "enabled": true,
-  "processes": ["chrome", "msedge", "spotify", "vesktop", "chatgpt"],
-  "resetKey": "ctrl+0",
-  "stepDownKey": "ctrl+minus",
-  "ladder": [1.0, 0.90, 0.80, 0.75, 0.67, 0.50]
-}
-```
-
-Chromium and Electron have a native 75% stop, so on a 1440p/1080p pair the match
-is exact. Built-in profiles cover Chromium/Electron (about fifty applications),
-VS Code (which zooms by powers of 1.2 and resets on `Ctrl+NumPad0`), Windows
-Terminal (1pt font steps) and Notepad (10% steps).
-
-**Firefox ships disabled** (`"enabled": false`), deliberately. Its zoom has no
-75% stop, it only scales page content — tabs and the address bar stay at 100% —
-and it is stored *per site* and persists, so driving it from here would quietly
-rewrite the zoom level of every site you visit on the secondary display. Enable
-it if you accept that.
-
-For a whole-UI match, set `layout.css.devPixelsPerPx` to `0.75` in
-`about:config` instead. That is global to Firefox, so it only makes sense if
-Firefox lives on the lower-density display.
-
-## Safety
-
-- No driver, no DLL injection, no kernel hook, no service, no elevation.
-- No network access of any kind. No telemetry.
-- The only registry values ever written are the autostart entry and — if you ask
-  for it — the multi-monitor taskbar setting, whose previous state is recorded in
-  `state.json` before the first change.
-- System cursors are restored on exit, on panic, on unhandled exception and on
-  process exit.
-- `--uninstall` puts everything back.
-
-## How it works
-
-`WindowScaler` measures rather than assumes. It records the window rectangle
-before a move and reads it again after: Windows may already have rescaled it
-(per-monitor-aware applications under mixed DPI) or left it untouched
-(everything else). Dividing the desired ratio by the observed one handles both
-cases without having to guess the application's DPI awareness mode.
-
-```
-'code' PL2745Q -> EK271 G: desired=0.750 observed=1.000 applied=0.750 880x640 -> 660x480
-```
-
-Display topology is rebuilt on `WM_DISPLAYCHANGE`, `WM_DEVICECHANGE`, resume
-from sleep, session unlock and Explorer restart, always after a settle delay so
-a burst of hot-plug events is coalesced.
-
-## Build requirements
-
-- .NET 8 SDK
-- MSVC toolchain with `link.exe` (NativeAOT links natively)
-- Windows 10 1809+ or Windows 11
-
-## Linux (KDE Plasma / Wayland)
-
-The Linux agent is now a **native Rust executable**, with its KWin companion
-script embedded. No Python runtime is required. See
-[the Linux guide](linux-rs/README.md) for modes, dependencies, migration,
-restoration and validation.
+Build with Rust, Cargo and a Linux C toolchain. The build downloads locked
+dependencies if needed. Use `./build-linux.sh --offline` with a populated
+Cargo cache.
 
 ```bash
 ./build-linux.sh
+./dist/multideck --version
 ./dist/multideck status
 ./dist/multideck apply --dry-run
-./dist/multideck install
-./dist/multideck setup
-./dist/multideck
 ```
 
-Default mode keeps compositor scales unchanged and corrects application
-geometry after dragging. Opting into compositor scaling equalizes upward from
-the lowest-density display; targets below 100% are refused. Each scale change
-also adjusts neighbouring positions atomically. Mixed layouts are flattened
-along their dominant axis: review the dry run first.
+The build produces a single executable for the build system's architecture
+and libraries. The commands above leave the desktop configuration unchanged.
 
-Configuration and state paths are compatible with the previous Python agent.
-The installer stops the old resident process and updates autostart to the Rust
-binary. Existing Python sources are retained as legacy local work and are not
-part of the native installation. Windows code is unchanged.
+## Install or upgrade
 
-## Licence
+Run these commands from a Plasma session with `kscreen-doctor`,
+`kpackagetool6`, `kwriteconfig6`, `qdbus6` and `kdialog` available.
+The tray uses `xdg-open` to open files.
 
-MIT. See [LICENSE](LICENSE).
+```bash
+./dist/multideck install
+"${XDG_DATA_HOME:-$HOME/.local/share}/Multi-Deck/bin/multideck"
+```
+
+Installation stops the previous agent, installs the matching executable and
+KWin package, reloads the script and sets up login autostart. The second
+command starts the agent immediately. Existing settings and restore points
+are reused. If an old package directory occupies the executable path, the
+installer backs it up before replacing it. The root `./install.sh` combines
+the build and install steps.
+
+The first run opens setup. Run `multideck setup` again from the binary
+directory or use the tray to change your choices. **Ctrl+Alt+Shift+D**
+pauses or resumes corrections. KDE can rebind this shortcut.
+
+## Window behavior
+
+- Drag a floating window to another display. A preview outlines its target
+  size. Multi-Deck waits for release, accounts for resizing already done by
+  the client and fits the result inside the destination work area.
+- Pull a maximized window into the middle of another display. Multi-Deck
+  uses its restored floating dimensions. Drop it on the top edge to use
+  KDE's own maximize action if enabled. Side snapping and tiling stay with KDE.
+- Maximized, partially maximized, fullscreen and tiled windows keep the
+  geometry assigned by KWin. Deliberate interactive resizing also takes
+  precedence. A move can still trigger application zoom.
+- Zoom uses optional application-specific shortcuts. It requires `kdotool`,
+  `ydotool`, a reachable user ydotoold socket and readable modifier state.
+  It stops if focus or modifier state cannot be verified. The default ladders
+  step down from 100%. Firefox zoom is opt-in because it persists per site.
+
+## Settings
+
+Open the configuration from the tray or edit
+`${XDG_CONFIG_HOME:-$HOME/.config}/Multi-Deck/config.json`. Changes reload
+automatically. Invalid edits leave the last valid settings active.
+
+| Setting | Effect |
+| --- | --- |
+| `scaling.mode` = `off` (default) | Resize eligible windows without changing desktop scale. |
+| `scaling.mode` = `once` | Apply output scales at agent startup. |
+| `scaling.mode` = `watch` | Also re-evaluate after topology and configuration changes. |
+| `scaling.applyPerOutputScale` = `false` | Disable automatic changes to output scales. |
+| `referenceMonitor` | Choose a reference panel. The fallback is the lowest-density enabled display. |
+| `windowScaling.excludedProcesses` | Exclude app IDs from geometry correction. This overrides the allow-list. |
+| `windowScaling.x11CorrectionProcesses` | Allow extra geometry correction for selected apps when output scaling is active. |
+| `zoom.evenWhenScaled` | Opt into extra zoom while output scaling is active. Normally suppressed. |
+
+To keep the denser desktop at native size while shrinking supported content
+on the coarser one, leave output scaling off and choose the denser reference.
+Geometry correction by itself does not change font sizes or Plasma controls.
+
+Automatic output scaling refuses targets below 100% to avoid XWayland
+placement problems. It adjusts neighbouring positions in the same operation.
+**Check the dry run first** if using a mixed or L-shaped layout. The current
+layout calculation flattens it into a row or column.
+
+## Recovery
+
+State and logs live under `${XDG_DATA_HOME:-$HOME/.local/share}/Multi-Deck/`.
+Pause and exit stop future corrections. They leave existing desktop scales
+and application zoom in place.
+
+| Command | Effect |
+| --- | --- |
+| `multideck diagnose` | Write a local report. Review it before sharing. |
+| `multideck restore --dry-run` | Show the saved display changes without applying them. |
+| `multideck restore` | Restore saved scales and positions after exiting the agent. |
+| `multideck uninstall` | Stop the agent, restore the desktop, remove the script and autostart. |
+| `multideck purge --dry-run` | Preview uninstall and removal of local settings and data. |
+
+Reconnect and enable all saved outputs before restoration. Multi-Deck verifies
+what KScreen actually applied. Incomplete restoration blocks purge. Older
+scale-only backups cannot recover positions they never recorded.
+
+## Development
+
+Run `./check.sh` for the offline suite and `./tests/kwin-virtual.sh` after
+building for an isolated compositor test. See [validation](VALIDATION.md)
+and [project guidelines](AGENTS.md). Licensed under [MIT](LICENSE).

@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Name": "Multi-Deck",
+        "Description": "Keep floating windows the same physical size when moving between displays.",
+        "Description[fr]": "Conserve la taille physique des fenêtres libres lors du passage d’un écran à l’autre.",
+        "Icon": "preferences-system-windows",
+        "Id": "multideck",
+        "Version": "0.2.0",
+        "License": "MIT"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
