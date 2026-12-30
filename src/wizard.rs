@@ -255,11 +255,16 @@ pub fn apply_result(
         cfg["monitors"] = json!({});
     }
     for (stable_key, name, manage) in &result.manage {
-        cfg["monitors"][stable_key] = json!({
-            "name": name,
-            "manage": manage,
-            "scaleOverride": Value::Null,
-        });
+        // Setup changes participation, not per-display sizing preferences.
+        let rule = &mut cfg["monitors"][stable_key];
+        if !rule.is_object() {
+            *rule = json!({});
+        }
+        rule["name"] = json!(name);
+        rule["manage"] = json!(manage);
+        if rule.get("scaleOverride").is_none() {
+            rule["scaleOverride"] = Value::Null;
+        }
     }
     cfg["scaling"]["applyPerOutputScale"] = json!(result.apply_scales);
     // Opting into output scaling also enables hotplug handling.
@@ -537,6 +542,24 @@ mod tests {
         let text = displays_overview(&eng);
         assert!(text.contains(&t("wizard.ppi_unknown", &[])));
         assert!(text.contains("1.00"));
+    }
+
+    #[test]
+    fn setup_preserves_per_monitor_adjustments() {
+        let mut cfg = config::default_config();
+        cfg["monitors"]["panel"] = json!({
+            "windowSizePercent": 110, "scaleOverride": 1.25, "custom": "keep"
+        });
+        let result = WizardResult {
+            manage: vec![("panel".into(), "Display".into(), true)],
+            ..Default::default()
+        };
+        apply_result(&mut cfg, &mut config::default_state(), &result, false).unwrap();
+        let rule = &cfg["monitors"]["panel"];
+        assert_eq!(rule["windowSizePercent"], 110);
+        assert_eq!(rule["scaleOverride"], 1.25);
+        assert_eq!(rule["custom"], "keep");
+        assert_eq!(rule["manage"], true);
     }
 
     #[test]

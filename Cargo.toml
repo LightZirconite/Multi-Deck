@@ -1,6 +1,6 @@
 [package]
 name = "multideck"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Per-display density correction for KDE Plasma 6 / Wayland"
 license = "MIT"

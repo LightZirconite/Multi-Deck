@@ -328,6 +328,7 @@ pub fn load_config_checked() -> io::Result<Value> {
         Ok(bytes) => {
             let value: Value = serde_json::from_slice(&bytes)?;
             validate_types(&defaults, &value, "config")?;
+            validate_window_sizes(&value["monitors"])?;
             let cfg = merge(&defaults, &value);
             if !matches!(
                 cfg["scaling"]["mode"].as_str(),
@@ -340,6 +341,26 @@ pub fn load_config_checked() -> io::Result<Value> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(defaults),
         Err(e) => Err(e),
     }
+}
+
+// The monitor keys are dynamic, so validating against the default empty
+// object alone cannot catch typos such as "110%" or invalid divisors.
+fn validate_window_sizes(monitors: &Value) -> io::Result<()> {
+    if let Some(rules) = monitors.as_object() {
+        for rule in rules.values() {
+            if let Some(percent) = rule.get("windowSizePercent") {
+                if !percent
+                    .as_f64()
+                    .is_some_and(|p| (25.0..=400.0).contains(&p))
+                {
+                    return Err(io::Error::other(
+                        "windowSizePercent must be a number between 25 and 400",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_types(defaults: &Value, loaded: &Value, path: &str) -> io::Result<()> {
@@ -416,6 +437,19 @@ mod tests {
         assert_eq!(merged["nested"]["z"], 30);
         assert_eq!(merged["list"], json!([9]));
         assert_eq!(merged["extra"], "kept");
+    }
+
+    #[test]
+    fn window_size_percent_is_optional_and_validated_before_reload() {
+        for invalid in [json!(0), json!(-10), json!(401), json!("110%"), Value::Null] {
+            assert!(
+                validate_window_sizes(&json!({"display": {"windowSizePercent":invalid}})).is_err()
+            );
+        }
+        assert!(validate_window_sizes(&json!({
+            "old": {"manage":true}, "new": {"windowSizePercent": 110.5}
+        }))
+        .is_ok());
     }
 
     #[test]

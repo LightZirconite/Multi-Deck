@@ -21,7 +21,7 @@ function fixture() {
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
         maximizedAboutToChange: signal(), maximizedChanged: signal(), tileChanged: signal() };
     const state = { enabled: true, mode: 'all', deferred: [], delay: false, transitions: [],
-        outlines: [], requests: [], preview: true, fitOnly: false };
+        outlines: [], requests: [], preview: true, fitOnly: false, factor: 0.75 };
     const workspace = {
         windowList: () => [win], clientArea: (_type, output) => output.area || output.geometry,
         showOutline(rect) { state.outlines.push(rect); }, hideOutline() { state.outlines.push(null); }
@@ -35,7 +35,7 @@ function fixture() {
                 state.requests.push(args);
                 const allowed = state.enabled && state.mode === 'all' && cls !== 'steam' && desktop !== 'steam';
                 const fitOnly = allowed && from !== to && state.fitOnly;
-                const factor = !allowed || fitOnly || from === to ? 1 : (from === 'A' ? 0.75 : 1 / 0.75);
+                const factor = !allowed || fitOnly || from === to ? 1 : (from === 'A' ? state.factor : 1 / state.factor);
                 const reply = JSON.stringify({
                     factor, fitOnly, minWindowSize: 120, showDragPreview: state.preview, settleDelayMs: 150
                 });
@@ -488,4 +488,72 @@ test('density mode contains an already scaled window instead of skipping placeme
     state.fitOnly = false;
     drop(b, { x: 1080, y: 230, width: 900, height: 675 });
     assert.deepEqual({ ...win.frameGeometry }, { x: 1020, y: 230, width: 900, height: 675 });
+});
+
+function adjustedFixture() {
+    const f = fitFixture();
+    f.state.fitOnly = false;
+    f.state.factor = (1920 / 2560) * 1.1;
+    return f;
+}
+
+test('physical size adjustment survives many round trips and client rounding', () => {
+    const { win, frame, drop, a, b } = adjustedFixture();
+    for (const [width, height] of [[1600, 1000], [1603, 1003]]) {
+        frame({ width, height });
+        for (let i = 0; i < 20; i++) {
+            drop(b, { x: 250, y: 70 });
+            assert.equal(Math.round(win.frameGeometry.width), Math.round(width * 0.825));
+            assert.equal(Math.round(win.frameGeometry.height), Math.round(height * 0.825));
+            frame({ width: Math.round(win.frameGeometry.width), height: Math.round(win.frameGeometry.height) });
+            drop(a, { x: 2200, y: 130 });
+            assert.equal(Math.round(win.frameGeometry.width), width);
+            assert.equal(Math.round(win.frameGeometry.height), height);
+            frame({ width, height });
+        }
+    }
+});
+
+test('density correction recovers an oversize window after fitting to a smaller work area', () => {
+    const { win, frame, drop, a, b } = adjustedFixture();
+    b.area = { x: 0, y: 36, width: 1920, height: 1044 };
+    frame({ x: 1940, y: 8, width: 2475, height: 1373 });
+    for (let i = 0; i < 5; i++) {
+        drop(b, { x: -40, y: -50 });
+        const g = win.frameGeometry;
+        assert.ok(g.x >= 0 && g.x + g.width <= 1920);
+        assert.ok(g.y >= 36 && g.y + g.height <= 1080);
+        assert.ok(Math.abs(g.width / g.height - 2475 / 1373) < 1e-9);
+        frame({ width: Math.round(g.width), height: Math.round(g.height) });
+        drop(a, { x: 2120, y: 100 });
+        assert.equal(Math.round(win.frameGeometry.width), 2475);
+        assert.equal(Math.round(win.frameGeometry.height), 1373);
+        assert.ok(win.frameGeometry.y >= 0 && win.frameGeometry.y + win.frameGeometry.height <= 1392);
+    }
+});
+
+test('an explicit user resize on the smaller panel becomes the new baseline', () => {
+    const { win, frame, drop, finish, a, b } = adjustedFixture();
+    frame({ width: 2475, height: 1373 });
+    drop(b, { x: -10, y: 20 });
+    win.resize = true;
+    win.interactiveMoveResizeStarted();
+    frame({ x: 200, y: 120, width: 990, height: 660 });
+    finish();
+    drop(a, { x: 2100, y: 60 });
+    assert.equal(Math.round(win.frameGeometry.width), 1200);
+    assert.equal(Math.round(win.frameGeometry.height), 800);
+});
+
+test('preview agrees with the adjusted frame even if the compositor already resized', () => {
+    const { win, state, start, frame, cross, finish, b } = adjustedFixture();
+    frame({ width: 1600, height: 1000 });
+    start();
+    cross(b);
+    frame({ x: 700, y: 150, width: 1320, height: 825 });
+    const preview = state.outlines.at(-1);
+    assert.equal(win.frameGeometry.x, 700);
+    finish();
+    assert.deepEqual({ ...win.frameGeometry }, { ...preview });
+    assert.deepEqual({ ...win.frameGeometry }, { x: 600, y: 150, width: 1320, height: 825 });
 });

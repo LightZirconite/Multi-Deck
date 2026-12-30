@@ -49,12 +49,20 @@ memory for the virtual display. Each step waits for a new frame and mode.
 | Floating | 800 × 600 | 600 × 450 | 800 × 600 |
 | Maximized | 1440 × 960, mode 3 | 1440 × 960, mode 3 | 1440 × 960, mode 3 |
 | Fit only after hot reload | 800 × 600 | 800 × 600 at x=1440 | 800 × 600 at x=640 |
+| 110% on the second output, three round trips | 800 × 600 | 660 × 495 | 800 × 600 |
+| Limited by work area, starting on the second output | 1320 × 880 | 1440 × 960 | 1320 × 880 |
 
 The fit-only test deliberately places part of the window across the shared
 edge at x=1440 in each direction. The virtual desktops use the same output
 size. Node tests also exercise unequal work areas, oversize windows, a
 late client resize and manual resizing between moves. Rust tests check
 that disabling zoom prevents both reset and step commands.
+
+The last two cases reload the per-monitor preference without changing
+the fixture's display scales. The last case starts from a newly chosen
+size that would require 1600 pixels of width on a 1440-pixel output.
+The return trip must recover the full original width. Node tests also
+simulate whole-pixel client rounding on repeated crossings.
 
 ## Physical desktop acceptance
 

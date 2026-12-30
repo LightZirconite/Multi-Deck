@@ -126,6 +126,7 @@ fn cmd_status() -> i32 {
         t("status.col_ratio", &[]),
         t("status.col_target", &[]),
         t("status.col_current", &[]),
+        t("status.col_window", &[]),
         t("status.col_managed", &[]),
         t("status.col_state", &[]),
     ];
@@ -164,6 +165,11 @@ fn cmd_status() -> i32 {
             format!("{ratio:.3}"),
             format!("{target:.2}"),
             format!("{:.2}", m.current_scale()),
+            if m.enabled() && eng.is_managed(m) && cfg["windowScaling"]["fitOnly"] != true {
+                format!("{}%", eng.window_size_percent(m))
+            } else {
+                "—".to_string()
+            },
             if eng.is_managed(m) {
                 t("status.yes", &[])
             } else {

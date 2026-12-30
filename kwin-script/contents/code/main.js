@@ -132,13 +132,13 @@ function sameSize(a, b) {
     return Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
 }
 
-// Keep the unconstrained size only for a window we actually had to shrink.
-// A manual resize, tiling or a different client size invalidates it.
+// Keep the ideal, unrounded size on the current output only while it
+// matches the frame we requested. A user resize or tile clears it.
 function preferredSize(st, frame) {
-    return st.fit && sameSize(st.fit.applied, frame) ? st.fit.original : null;
+    return st.fit && sameSize(st.fit.applied, frame) ? st.fit : null;
 }
 
-function correctedRect(before, after, policy, output, preferred) {
+function placement(before, after, policy, output, preferred) {
     if (!policy || !(policy.factor > 0) || !isFinite(policy.factor) ||
         (!policy.fitOnly && Math.abs(policy.factor - 1) <= EPSILON))
         return null;
@@ -149,30 +149,34 @@ function correctedRect(before, after, policy, output, preferred) {
     if (!area || !(area.width > 0 && area.height > 0))
         return null;
 
+    // The preview and final placement share the same calculation. The
+    // policy is always fresh, including when switching between modes.
+    var fitOnly = policy.fitOnly === true;
+    var source = preferred && preferred.fitOnly === fitOnly
+        ? preferred.ideal : (fitOnly ? after : before);
+    var ideal = { width: source.width * policy.factor, height: source.height * policy.factor };
     var w, h;
-    if (policy.fitOnly) {
-        // Keep the drop position and each dimension independently. Restoring
-        // a previously capped size is the only reason to grow a window.
-        var size = preferred || after;
-        w = Math.min(size.width, area.width);
-        h = Math.min(size.height, area.height);
+    if (fitOnly) {
+        w = Math.min(ideal.width, area.width);
+        h = Math.min(ideal.height, area.height);
     } else {
-        // The client may have handled part or all of the density change.
-        // Even a correctly sized frame may still straddle the two outputs.
-        var fx = policy.factor / (after.width / before.width);
-        var fy = policy.factor / (after.height / before.height);
+        // Measure the change already applied by the compositor. Don't use
+        // rounded or work-area-limited dimensions as the next ideal size.
+        var fx = ideal.width / after.width;
+        var fy = ideal.height / after.height;
         var matched = Math.abs(fx - 1) <= EPSILON && Math.abs(fy - 1) <= EPSILON;
-        w = matched ? after.width : after.width * fx;
-        h = matched ? after.height : after.height * fy;
+        w = matched ? after.width : ideal.width;
+        h = matched ? after.height : ideal.height;
         var fit = Math.min(1, area.width / w, area.height / h);
         w *= fit;
         h *= fit;
     }
-    return containedRect({
-        x: after.x + (policy.fitOnly ? 0 : (after.width - w) / 2),
-        y: after.y + (policy.fitOnly ? 0 : (after.height - h) / 2),
+    var rect = containedRect({
+        x: after.x + (fitOnly ? 0 : (after.width - w) / 2),
+        y: after.y + (fitOnly ? 0 : (after.height - h) / 2),
         width: w, height: h
     }, area);
+    return { ideal: ideal, applied: rect, fitOnly: fitOnly };
 }
 
 function hidePreview(st) {
@@ -223,9 +227,9 @@ function updatePreview(st) {
             updatePreview(st);
         });
     } else if (st.preview.policy) {
-        var rect = correctedRect(drag.before, win.frameGeometry, st.preview.policy, target, drag.preferred);
-        if (rect) {
-            workspace.showOutline(rect);
+        var plan = placement(drag.before, win.frameGeometry, st.preview.policy, target, drag.preferred);
+        if (plan) {
+            workspace.showOutline(plan.applied);
             outlineOwner = st;
         } else if (outlineOwner === st) {
             hidePreview(st);
@@ -245,12 +249,10 @@ function finishTransition(st, move, policy) {
     st.geom = clone(win.frameGeometry);
     if (isSpecial(win) || win.minimized || win.resizeable === false || managedFrame(st))
         return;
-    var rect = correctedRect(move.before, st.geom, policy, win.output, move.preferred);
-    if (!rect)
+    st.fit = placement(move.before, st.geom, policy, win.output, move.preferred);
+    if (!st.fit)
         return;
-    var original = move.preferred || st.geom;
-    st.fit = policy.fitOnly && !sameSize(original, rect)
-        ? { original: original, applied: rect } : null;
+    var rect = st.fit.applied;
     if (rect.x === st.geom.x && rect.y === st.geom.y && sameSize(rect, st.geom))
         return;
     // Some applications acknowledge a different size (minimums, grid steps).

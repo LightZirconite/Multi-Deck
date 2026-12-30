@@ -194,6 +194,7 @@ fn output_info(shared: &Shared) -> String {
                 "ratio": (ratio * 10000.0).round() / 10000.0,
                 "targetScale": (ratio * 100.0).round() / 100.0,
                 "currentScale": m.current_scale(),
+                "windowSizePercent": eng.window_size_percent(m),
                 "managed": eng.is_managed(m),
                 "enabled": m.enabled(),
             })

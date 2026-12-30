@@ -335,6 +335,23 @@ trap - EXIT
 }
 
 #[test]
+fn status_shows_window_preferences_without_changing_output_targets() {
+    let f = Fixture::new();
+    let before = success(f.run(&["apply", "--dry-run"]));
+    let path = "config/Multi-Deck/config.json";
+    let mut cfg: Value = serde_json::from_slice(&fs::read(f.root.join(path)).unwrap()).unwrap();
+    cfg["monitors"]["UNKNOWN#TEST-A"]["windowSizePercent"] = json!(110);
+    f.write(path, &cfg);
+    let status = success(f.run(&["status"]));
+    assert!(status.contains("Window size"));
+    assert!(status
+        .lines()
+        .any(|line| line.starts_with("TEST-A") && line.contains("110%")));
+    assert_eq!(success(f.run(&["apply", "--dry-run"])), before);
+    assert!(!f.root.join("applied").exists());
+}
+
+#[test]
 fn malformed_config_is_preserved_and_never_activates_corrections() {
     let f = Fixture::new();
     let invalid = r#"{"scaling":true}"#;

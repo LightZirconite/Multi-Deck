@@ -131,4 +131,22 @@ await_result fit_ready
 step unmaximize 'w.setMaximize(false,false);' 'Virtual-0 800x600 mode=0'
 step fit_outbound 'w.frameGeometry={x:1400,y:100,width:w.width,height:w.height};' 'Virtual-1 800x600 mode=0 pos=1440,100'
 step fit_return 'w.frameGeometry={x:700,y:100,width:w.width,height:w.height};' 'Virtual-0 800x600 mode=0 pos=640,100'
+
+# A viewing preference multiplies only the EDID-derived frame ratio.
+# Verify the actual frame on both legs, including a round trip where the
+# desktop cannot fit the full target size.
+sed -i 's/"fitOnly": true/"fitOnly": false/; s/"scaleOverride": 0.75/"scaleOverride": 0.75, "windowSizePercent": 110/' "$XDG_CONFIG_HOME/Multi-Deck/config.json"
+preference_ready() {
+    qdbus6 org.multideck.Agent /org/multideck/Agent org.multideck.Agent1.GetWindowCorrection \
+        Virtual-0 Virtual-1 konsole org.kde.konsole | grep -q '"factor":0.825'
+}
+await_result preference_ready
+for cycle in 1 2 3; do
+    step "adjusted_out_$cycle" 'w.frameGeometry={x:1560,y:100,width:w.width,height:w.height};' 'Virtual-1 660x495 mode=0'
+    step "adjusted_back_$cycle" 'w.frameGeometry={x:200,y:120,width:w.width,height:w.height};' 'Virtual-0 800x600 mode=0'
+done
+step smaller 'w.frameGeometry={x:1560,y:100,width:w.width,height:w.height};' 'Virtual-1 660x495 mode=0'
+step user_size 'w.frameGeometry={x:1500,y:40,width:1320,height:880};' 'Virtual-1 1320x880 mode=0'
+step capped 'w.frameGeometry={x:50,y:35,width:w.width,height:w.height};' 'Virtual-0 1440x960 mode=0'
+step uncapped 'w.frameGeometry={x:1530,y:30,width:w.width,height:w.height};' 'Virtual-1 1320x880 mode=0'
 SESSION

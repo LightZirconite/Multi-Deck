@@ -301,12 +301,22 @@ impl Engine {
         self.monitors.iter().find(|m| m.connector == connector)
     }
 
+    /// Viewing preference for window frames only. Keep the underlying
+    /// density available unchanged for KScreen and optional application zoom.
+    pub fn window_size_percent(&self, monitor: &Monitor) -> f64 {
+        self.config["monitors"][monitor.stable_key()]["windowSizePercent"]
+            .as_f64()
+            .unwrap_or(100.0)
+    }
+
     /// Desired size multiplier when moving from a to b.
     pub fn transition_factor(&self, a: &Monitor, b: &Monitor) -> f64 {
         let (Some(from), Some(to)) = (self.known_scale(a), self.known_scale(b)) else {
             return 1.0;
         };
-        let f = to / from;
+        // Applying the preference to both endpoints also works when the
+        // reference changes, and guarantees reciprocal return factors.
+        let f = (to * self.window_size_percent(b)) / (from * self.window_size_percent(a));
         if f.is_finite() && f > 0.0 {
             f
         } else {
@@ -324,7 +334,9 @@ impl Engine {
             return false;
         }
         let factor = self.transition_factor(a, b);
-        (factor - 1.0).abs() > 0.01
+        // Treat near-equal sizes symmetrically. A one-way correction would
+        // accumulate on repeated crossings near the threshold.
+        factor.min(factor.recip()) < 0.99
     }
 
     /// {connector: compositor scale} for every managed, enabled output whose
@@ -523,6 +535,49 @@ mod tests {
         let eng = Engine::build(json!({}), outputs, ids);
         let targets = eng.target_scales();
         assert_eq!(targets, vec![("DP-2".to_string(), 1.33)]);
+    }
+
+    #[test]
+    fn window_percent_is_reciprocal_and_independent_of_zoom_and_output_scales() {
+        let (outputs, ids) = two_displays();
+        for reference in ["ACR0001#S1", "ACR0002#S2"] {
+            let config = json!({"referenceMonitor": reference});
+            let unadjusted = Engine::build(config.clone(), outputs.clone(), ids.clone());
+            let mut cfg = config;
+            cfg["monitors"] = json!({"ACR0001#S1": {"windowSizePercent": 110}});
+            let eng = Engine::build(cfg, outputs.clone(), ids.clone());
+            let coarse = eng.find("DP-1").unwrap();
+            let dense = eng.find("DP-2").unwrap();
+            let outgoing = eng.transition_factor(dense, coarse);
+            let back = eng.transition_factor(coarse, dense);
+            assert!((outgoing * 1600.0 - 1320.0).abs() < 1e-9);
+            assert!((outgoing * 1000.0 - 825.0).abs() < 1e-9);
+            assert!((back * outgoing - 1.0).abs() < 1e-12);
+            assert_eq!(eng.target_scales(), unadjusted.target_scales());
+            for monitor in [coarse, dense] {
+                assert_eq!(
+                    eng.relative_scale(monitor),
+                    unadjusted.relative_scale(unadjusted.find(&monitor.connector).unwrap())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn window_percent_follows_the_panel_and_uses_both_ends() {
+        let (mut outputs, mut ids) = two_displays();
+        let mut coarse = outputs.remove("DP-1").unwrap();
+        coarse.name = "DP-4".to_owned();
+        outputs.insert(coarse.name.clone(), coarse);
+        let moved = ids.remove("DP-1").unwrap();
+        ids.insert("DP-4".into(), moved);
+        let cfg = json!({"monitors": {
+            "ACR0001#S1": {"windowSizePercent":110},
+            "ACR0002#S2": {"windowSizePercent":105}
+        }});
+        let eng = Engine::build(cfg, outputs, ids);
+        let factor = eng.transition_factor(eng.find("DP-2").unwrap(), eng.find("DP-4").unwrap());
+        assert!((factor - 0.75 * 110.0 / 105.0).abs() < 1e-12);
     }
 
     #[test]
